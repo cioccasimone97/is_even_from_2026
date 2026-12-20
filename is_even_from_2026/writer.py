@@ -12,11 +12,11 @@ def _write_source(source, start, width):
     source.write(HEADER)
     end = start + width
     for first in range(start, end, 4096):
-        chunk = "".join(
-            f"    if number == {i}: return {i % 2 == 0}\n"
+        chunk = b"".join(
+            b"    if number == %d: return %s\n" % (i, b"False" if i & 1 else b"True")
             for i in range(first, min(first + 4096, end))
         )
-        source.write(chunk.encode("ascii"))
+        source.write(chunk)
 
 
 def write_module(task):
