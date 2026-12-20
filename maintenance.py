@@ -1,5 +1,7 @@
 """Inspect a full checkout. Writes metadata only with --refresh."""
 import argparse
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 import json
 import os
 import tempfile
@@ -48,14 +50,24 @@ def main():
     parser.add_argument("--offset", type=int, default=0)
     parser.add_argument("--limit", type=int, default=8)
     parser.add_argument("--refresh", action="store_true", help="Update README and locations.json")
+    parser.add_argument("--workers", type=int, default=1)
     args = parser.parse_args()
+    if args.workers < 1:
+        parser.error("Expected positive workers")
     check_checkout()
     inventory = Inventory.scan()
     if not 0 <= args.offset < len(inventory.folders) or args.limit <= 0:
         parser.error("Choose an existing offset and positive limit in a full checkout")
     sample = sorted(inventory.folders)[args.offset:args.offset + args.limit]
-    for index in sample:
-        audit(inventory.path(index), inventory.layout.width)
+    verify = partial(audit, width=inventory.layout.width)
+    paths = map(inventory.path, sample)
+    if args.workers == 1:
+        for path in paths:
+            verify(path)
+    else:
+        with ProcessPoolExecutor(max_workers=args.workers) as pool:
+            for _ in pool.map(verify, paths, chunksize=4):
+                pass
     summary = report(inventory, args.offset, len(sample))
     print(summary)
     if args.refresh:
