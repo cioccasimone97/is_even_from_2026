@@ -149,3 +149,47 @@ class ArchiveTests(unittest.TestCase):
         bad = list(Inventory.scan(layout).invalid())
         self.assertEqual([item[0] for item in bad], [path])
         self.assertEqual(path.read_bytes(), b"bad")
+
+    def test_index_and_manifest(self):
+        from is_even_from_2026.layout import compact
+        layout = Layout(self.base, 5, 2)
+        list(generate(Inventory.scan(layout).missing(4), 1))
+        first = Inventory.scan(layout, indexed=True)
+        self.assertEqual(first.folders, Inventory.scan(layout, indexed=True).folders)
+        self.assertEqual(compact({3: "1", 4: "1", 6: "2"}),
+                         {"ranges": [[3, 4, "1"], [6, 6, "2"]]})
+
+    def test_cache_control(self):
+        self.addCleanup(parity.configure_cache, parity.cache_info().max_bytes)
+        parity.configure_cache(0)
+        layout = Layout(self.base, 5, 2)
+        generator.write_module((0, 5, self.base / "0"))
+        with patch.object(parity, "DEFAULT", layout):
+            self.assertTrue(parity.is_even(2))
+            self.assertEqual(parity.cache_info().entries, 0)
+            parity.configure_cache(4096)
+            self.assertTrue(parity.is_even(2))
+            self.assertTrue(parity.is_even(2))
+            self.assertEqual(parity.cache_info().hits, 1)
+            layout.canonical(0).write_bytes(b"bad")
+            with self.assertRaises(zipfile.BadZipFile):
+                parity.is_even(2)
+
+    def test_transient_remote_error(self):
+        layout = Layout(self.base, 5, 2)
+        generator.write_module((0, 5, self.base / "0"))
+        data = layout.canonical(0).read_bytes()
+        layout.canonical(0).unlink()
+        with patch.object(parity, "DEFAULT", layout), patch("time.sleep"):
+            with patch.object(parity, "urlopen", side_effect=[TimeoutError(), io.BytesIO(data)]) as get:
+                self.assertTrue(parity.is_even(0, fetch=True))
+                self.assertEqual(get.call_count, 2)
+
+    def test_profiles(self):
+        from is_even_from_2026.writer import PROFILES
+        for version in (1, 2):
+            for profile in PROFILES:
+                with self.subTest(version=version, profile=profile):
+                    directory = self.base / str(version) / profile
+                    generator.write_module((0, 8, directory, version, profile))
+                    audit(directory / "0.zip", 8)
