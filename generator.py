@@ -78,7 +78,16 @@ def main():
     parser.add_argument("--gaps-only", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--commit", action="store_true", help="Commit and push generated files")
+    parser.add_argument("--clean-parts", action="store_true")
     args = parser.parse_args()
+    if args.clean_parts:
+        check_checkout()
+        with nullcontext() if args.dry_run else exclusive(ROOT):
+            for part in DEFAULT.root.glob("*/parity-*.part"):
+                print(part)
+                if not args.dry_run:
+                    part.unlink()
+        return
     generate_progressive_modules(args.commit, count=args.count, workers=args.workers,
                                  gaps_only=args.gaps_only, dry_run=args.dry_run, indexed=args.indexed)
 

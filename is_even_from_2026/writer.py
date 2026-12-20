@@ -27,7 +27,7 @@ def write_module(task):
     target = directory / name
     if target.exists() and target.stat().st_size:
         raise FileExistsError(target)
-    tmp = tempfile.NamedTemporaryFile(dir=directory, suffix=".part", delete=False)
+    tmp = tempfile.NamedTemporaryFile(dir=directory, prefix="parity-", suffix=".part", delete=False)
     try:
         with tmp, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as outer:
             with outer.open(name, "w") as stream:
