@@ -132,3 +132,11 @@ class ArchiveTests(unittest.TestCase):
         with patch.object(parity, "DEFAULT", layout):
             self.assertEqual(parity.is_even_many([5, -2, 0, 5, 4]), [False, True, True, False, True])
             self.assertEqual(parity.is_even_many([]), [])
+
+    def test_v2_boundary_and_tail(self):
+        layout = Layout(self.base, 10003, 2)
+        generator.write_module((0, layout.width, self.base / "0", 2))
+        audit(layout.canonical(0), layout.width)
+        with patch.object(parity, "DEFAULT", layout):
+            self.assertTrue(parity.is_even(10000))
+            self.assertEqual(parity.is_even_many([9999, 10000, 10002]), [False, True, True])

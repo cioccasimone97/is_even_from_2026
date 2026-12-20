@@ -5,7 +5,7 @@ import zipfile
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from pathlib import Path
 
-from .archive import HEADER, audit
+from .archive import HEADER, audit, V2, BLOCK
 
 
 def _write_source(source, start, width):
@@ -21,7 +21,10 @@ def _write_source(source, start, width):
 
 def write_module(task):
     """Stream both compression layers and publish only a completed archive."""
-    start, width, directory = task
+    start, width, directory, *options = task
+    version = options[0] if options else 1
+    if version not in (1, 2):
+        raise ValueError("Unsupported archive format")
     directory.mkdir(parents=True, exist_ok=True)
     name = f"{start}.zip"
     target = directory / name
@@ -32,8 +35,13 @@ def write_module(task):
         with tmp, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as outer:
             with outer.open(name, "w") as stream:
                 with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as inner:
-                    with inner.open(f"{start}.py", "w") as source:
-                        _write_source(source, start, width)
+                    stride = width
+                    if version == 2:
+                        inner.comment = V2
+                        stride = BLOCK
+                    for first in range(start, start + width, stride):
+                        with inner.open(f"{first}.py", "w") as source:
+                            _write_source(source, first, min(stride, start + width - first))
         audit(Path(tmp.name), width, start=start)
         os.replace(tmp.name, directory / name)
     finally:

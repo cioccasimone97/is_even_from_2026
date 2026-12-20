@@ -18,7 +18,7 @@ def _member(archive, name, limit):
 
 
 @contextmanager
-def source(stream, start):
+def inner_zip(stream, start):
     stream.seek(0, io.SEEK_END)
     if stream.tell() > MAX_OUTER:
         raise ArchiveError("Oversized outer archive")
@@ -26,8 +26,29 @@ def source(stream, start):
     with zipfile.ZipFile(stream) as outer:
         data = outer.read(_member(outer, f"{start}.zip", MAX_INNER))
     with zipfile.ZipFile(io.BytesIO(data)) as inner:
-        with inner.open(_member(inner, f"{start}.py", MAX_SOURCE)) as lines:
-            yield lines
+        if inner.comment == V2:
+            entries = inner.infolist()
+            if not 1 <= len(entries) <= 100 or sum(e.file_size for e in entries) > MAX_SOURCE:
+                raise ArchiveError("Invalid V2 archive size")
+            for i, entry in enumerate(entries):
+                if entry.filename != f"{start + i * BLOCK}.py":
+                    raise ArchiveError("Invalid V2 member order")
+        else:
+            _member(inner, f"{start}.py", MAX_SOURCE)
+        yield inner
+
+
+V2 = b"parity-v2"
+BLOCK = 10_000
+
+
+def member_start(inner, start, n):
+    if inner.comment != V2:
+        return start
+    index = (n - start) // BLOCK
+    if not 0 <= index < len(inner.infolist()):
+        raise MissingEntryError(f"Missing V2 block for {n}")
+    return start + index * BLOCK
 
 
 def _line(lines):
@@ -72,23 +93,34 @@ def search(lines, number):
 
 
 def lookup(stream, start: int, number: int) -> bool:
-    with source(stream, start) as lines:
-        return search(lines, number)
+    with inner_zip(stream, start) as inner:
+        first = member_start(inner, start, number)
+        with inner.open(f"{first}.py") as lines:
+            return search(lines, number)
 
 
 def audit(path, width, *, start=None):
     """Check all entries in order and read to EOF for ZIP checksum validation."""
     if start is None:
         start = int(path.stem)
-    with path.open("rb") as stream, source(stream, start) as lines:
-        if _line(lines) != HEADER.strip():
-            raise ArchiveError(f"Unexpected header in {path}")
-        for n in range(start, start + width):
-            expected = f"if number == {n}: return {n % 2 == 0}".encode("ascii")
-            if _line(lines) != expected:
-                raise ArchiveError(f"Invalid entry {n} in {path}")
-        if lines.read(257).strip() or lines.read(1):
-            raise ArchiveError(f"Unexpected trailing data in {path}")
+    with path.open("rb") as stream, inner_zip(stream, start) as inner:
+        stride = BLOCK if inner.comment == V2 else width
+        if len(inner.infolist()) != (width + stride - 1) // stride:
+            raise ArchiveError("Incomplete block list")
+        for first in range(start, start + width, stride):
+            with inner.open(f"{first}.py") as lines:
+                _audit_lines(lines, path, first, min(stride, start + width - first))
+
+
+def _audit_lines(lines, path, start, width):
+    if _line(lines) != HEADER.strip():
+        raise ArchiveError(f"Unexpected header in {path}")
+    for n in range(start, start + width):
+        expected = f"if number == {n}: return {n % 2 == 0}".encode("ascii")
+        if _line(lines) != expected:
+            raise ArchiveError(f"Invalid entry {n} in {path}")
+    if lines.read(257).strip() or lines.read(1):
+        raise ArchiveError(f"Unexpected trailing data in {path}")
 
 
 def search_many(lines, numbers):
@@ -120,5 +152,11 @@ def search_many(lines, numbers):
 
 
 def lookup_many(stream, start, numbers):
-    with source(stream, start) as lines:
-        return search_many(lines, numbers)
+    with inner_zip(stream, start) as inner:
+        groups, found = {}, {}
+        for n in numbers:
+            groups.setdefault(member_start(inner, start, n), set()).add(n)
+        for first, group in groups.items():
+            with inner.open(f"{first}.py") as lines:
+                found.update(search_many(lines, group))
+        return found
