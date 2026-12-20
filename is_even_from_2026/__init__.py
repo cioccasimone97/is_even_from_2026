@@ -1,11 +1,13 @@
 """Public interface for archive-backed parity checks."""
 import io
+import time
+from .cache import cache_info, cached, clear_cache, configure_cache
 from urllib.request import urlopen
 
 from .archive import MAX_OUTER, lookup
 from .layout import DEFAULT, locations
 
-__all__ = ["is_even", "locations"]
+__all__ = ["is_even", "locations", "cache_info", "clear_cache", "configure_cache"]
 REMOTE = ("https://raw.githubusercontent.com/cioccasimone97/"
           "is_even_from_2026/main/is_even_from_2026/number_modules")
 
@@ -18,13 +20,30 @@ def is_even(number: int, *, fetch: bool = False) -> bool:
     index = number // DEFAULT.width
     start = index * DEFAULT.width
     path = DEFAULT.resolve(index)
+    key, load = _archive(path, fetch)
+
+    def read():
+        return lookup(io.BytesIO(cached(key, load)), start, number)
+
+    return cached((key, number), read)
+
+
+def _archive(path, fetch):
     try:
-        stream = path.open("rb")
+        stat = path.stat()
     except FileNotFoundError:
         if not fetch:
             raise
         url = f"{REMOTE}/{path.parent.name}/{path.name}"
-        with urlopen(url, timeout=15) as response:
-            stream = io.BytesIO(response.read(MAX_OUTER + 1))
-    with stream:
-        return lookup(stream, start, number)
+
+        def download():
+            with urlopen(url, timeout=15) as response:
+                return response.read(MAX_OUTER + 1)
+
+        return (path, url, int(time.monotonic() // 300)), download
+
+    def local():
+        with path.open("rb") as stream:
+            return stream.read(MAX_OUTER + 1)
+
+    return (path, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns), local

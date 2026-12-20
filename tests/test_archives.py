@@ -69,8 +69,12 @@ class ArchiveTests(unittest.TestCase):
             (self.base / "0/0.zip").unlink()
             with patch.object(parity, "urlopen", return_value=io.BytesIO(data)) as get:
                 self.assertIs(parity.is_even(-3, fetch=True), False)
+                self.assertIs(parity.is_even(2, fetch=True), True)
+                self.assertIs(parity.is_even(2, fetch=True), True)
+                self.assertGreater(parity.cache_info().hits, 0)
                 get.assert_called_once()
             self.assertFalse((self.base / "0/0.zip").exists())
+            parity.clear_cache()
             with patch.object(parity, "urlopen", return_value=io.BytesIO(b"bad")):
                 with self.assertRaises(zipfile.BadZipFile):
                     parity.is_even(0, fetch=True)
