@@ -125,3 +125,10 @@ class ArchiveTests(unittest.TestCase):
             parity.is_even(True)
         with self.assertRaises(ValueError):
             search(io.BytesIO(b"if number == 2: return False"), 2)
+
+    def test_batch(self):
+        layout = Layout(self.base, 5, 2)
+        list(generate(Inventory.scan(layout).missing(2), 1))
+        with patch.object(parity, "DEFAULT", layout):
+            self.assertEqual(parity.is_even_many([5, -2, 0, 5, 4]), [False, True, True, False, True])
+            self.assertEqual(parity.is_even_many([]), [])

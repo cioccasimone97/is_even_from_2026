@@ -89,3 +89,36 @@ def audit(path, width, *, start=None):
                 raise ArchiveError(f"Invalid entry {n} in {path}")
         if lines.read(257).strip() or lines.read(1):
             raise ArchiveError(f"Unexpected trailing data in {path}")
+
+
+def search_many(lines, numbers):
+    pending = set(numbers)
+    if len(pending) == 1:
+        number = pending.pop()
+        return {number: search(lines, number)}
+    found = {}
+    for data in blocks(lines):
+        for line in data.splitlines():
+            if len(line) > 256:
+                raise ArchiveError("Oversized source line")
+            line = line.strip()
+            if not line.startswith(b"if number == "):
+                continue
+            field, sep, literal = line[13:].partition(b": return ")
+            if not sep or not field.isdigit() or literal not in (b"True", b"False"):
+                continue
+            n = int(field)
+            if n not in pending or field != str(n).encode():
+                continue
+            if (literal == b"True") != (n % 2 == 0):
+                raise ArchiveError(f"Incorrect parity entry for {n}")
+            found[n] = literal == b"True"
+            pending.remove(n)
+            if not pending:
+                return found
+    raise MissingEntryError(f"Missing entries: {len(pending)}")
+
+
+def lookup_many(stream, start, numbers):
+    with source(stream, start) as lines:
+        return search_many(lines, numbers)

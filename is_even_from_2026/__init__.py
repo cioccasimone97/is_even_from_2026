@@ -6,10 +6,10 @@ from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 from .errors import ArchiveError, MissingEntryError
-from .archive import MAX_OUTER, lookup
+from .archive import MAX_OUTER, lookup, lookup_many
 from .layout import DEFAULT, locations
 
-__all__ = ["ArchiveError", "MissingEntryError", "is_even", "locations", "cache_info", "clear_cache", "configure_cache"]
+__all__ = ["ArchiveError", "MissingEntryError", "is_even", "is_even_many", "locations", "cache_info", "clear_cache", "configure_cache"]
 REMOTE = ("https://raw.githubusercontent.com/cioccasimone97/"
           "is_even_from_2026/main/is_even_from_2026/number_modules")
 
@@ -59,3 +59,19 @@ def _archive(path, fetch):
             return stream.read(MAX_OUTER + 1)
 
     return (path, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns), local
+
+
+def is_even_many(numbers, *, fetch=False):
+    """Read each requested archive once, even for repeated and signed inputs."""
+    order, groups, results = [], {}, {}
+    for value in numbers:
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise TypeError("Please enter integers!")
+        n = abs(int(value))
+        order.append(n)
+        groups.setdefault(n // DEFAULT.width, set()).add(n)
+    for index, group in groups.items():
+        key, load = _archive(DEFAULT.resolve(index), fetch)
+        data = io.BytesIO(cached(key, load))
+        results.update(lookup_many(data, index * DEFAULT.width, group))
+    return [results[n] for n in order]
