@@ -2,6 +2,7 @@
 import io
 import time
 from .cache import cache_info, cached, clear_cache, configure_cache
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 from .archive import MAX_OUTER, lookup
@@ -37,8 +38,18 @@ def _archive(path, fetch):
         url = f"{REMOTE}/{path.parent.name}/{path.name}"
 
         def download():
-            with urlopen(url, timeout=15) as response:
-                return response.read(MAX_OUTER + 1)
+            for attempt in range(3):
+                try:
+                    with urlopen(url, timeout=15) as response:
+                        return response.read(MAX_OUTER + 1)
+                except HTTPError as exc:
+                    if exc.code not in (408, 429, 500, 502, 503, 504) or attempt == 2:
+                        raise
+                    exc.close()
+                except (URLError, TimeoutError, ConnectionError):
+                    if attempt == 2:
+                        raise
+                time.sleep(2 ** attempt)
 
         return (path, url, int(time.monotonic() // 300)), download
 
