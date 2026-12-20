@@ -26,9 +26,22 @@ print(is_even(-13, fetch=True))  # False
 print(is_even(2, fetch=True))    # True
 ```
 
-**Offline by default.** Call `is_even(42)` when the required ZIP is already present. With `fetch=True`, a missing ZIP is requested from GitHub and held in memory for that call. Repeated lookups can download the same ZIP again. The request reveals the million-number range to GitHub.
+**Offline by default.** Call `is_even(42)` when the required ZIP is already present. With `fetch=True`, a missing ZIP is requested from GitHub and cached in memory. Transient errors get up to three attempts. The request reveals the million-number range to GitHub.
 
-Distribution builds exclude the archive collection. For an editable installation from the repository root, run `python -m pip install -e .`. This also installs `tqdm` for generation.
+Distribution builds exclude the archive collection. For an editable installation from the repository root, run `python -m pip install -e .`. Use `python -m pip install -e ".[progress]"` for an optional progress bar.
+
+## Batch queries and caching
+
+```python
+from is_even_from_2026 import is_even_many, configure_cache, cache_info, clear_cache
+
+configure_cache(16 * 1024 * 1024)
+print(is_even_many([2, -13, 2], fetch=True))  # [True, False, True]
+print(cache_info())
+clear_cache()
+```
+
+Batch queries group numbers by archive and preserve order. The shared LRU defaults to 32 MiB of payloads and 4,096 entries. Python metadata and temporary decompression buffers are extra. Use `configure_cache(0)` to disable caching. Local keys include file metadata. Remote keys rotate every five minutes. Call `clear_cache()` to force a fresh lookup.
 
 ## How a lookup works
 
@@ -50,7 +63,7 @@ is_even(number: int, *, fetch: bool = False) -> bool
 | Situation | Result |
 | --- | --- |
 | Matching entry | `True` for even, `False` for odd |
-| Non-integer input | `TypeError` |
+| Non-integer or boolean input | `TypeError` |
 | Missing local ZIP with fetching disabled | `FileNotFoundError` |
 | Remote ZIP unavailable | `urllib.error.HTTPError` for an HTTP error such as 404, or `URLError` for connection failures |
 | Invalid ZIP, unexpected member or missing entry | `zipfile.BadZipFile` or `ValueError` |
@@ -77,7 +90,7 @@ The inventory counts distinct block starts. Gaps mean the indexed total does not
 
 ### Preview and repair gaps
 
-From the repository root, install the generator dependency if needed.
+Optionally install the progress bar.
 
 ```bash
 python -m pip install tqdm
@@ -130,6 +143,29 @@ python prova.py 0 500000 999999
 ```
 
 For a sparse checkout, use `python prova.py --fetch 0 500000 999999`. Those timings include network transfers. The benchmark checks each result against ordinary Python arithmetic and exits with a nonzero status on failure.
+
+## Manual CLI and benchmarks
+
+Run these examples from the checkout. Only `check` is available in a standalone package installation. The repair command fills gaps only. Preview the operation before removing `--dry-run`.
+
+```bash
+python -m is_even_from_2026 check -13 2 42 --fetch
+python -m is_even_from_2026 stats
+python -m is_even_from_2026 repair --dry-run
+python -m is_even_from_2026 generate --clean-parts --dry-run
+python -m is_even_from_2026 audit --limit 16 --workers 2
+python -m is_even_from_2026 benchmark 0 999999 --repeat 20 --memory
+python -m is_even_from_2026 benchmark 0 999999 --repeat 20 --cold
+python -m is_even_from_2026 benchmark --workers 1 2 4 --count 4 --width 100000
+python -m is_even_from_2026 benchmark --compare --width 100000
+```
+
+- Repeated queries are warmed up unless `--cold` clears the application cache. OS caching is unaffected. Memory reporting covers traced Python allocations in the parent process only.
+- Generation benchmarks create temporary archives and time verification too. Comparison runs measure V1 and V2 with `default`, `fast`, `dense`, `stored-outer` and `lzma` compression profiles. Choose a width above 10,000 to exercise multiple V2 members.
+- Generation defaults to V1. Use `--format 2 --profile fast` to opt into 10,000-line modules for new archives. Both readers use the same outer ZIP layout. The outer layer still needs decompression. No historical archive is migrated automatically.
+- Generation locks the checkout and audits new archives before publishing them. `--clean-parts` removes abandoned `parity-*.part` files only. Add `--verbose` to generation or sample audits for JSON log events.
+- `generate --indexed` uses a local SQLite index keyed by directory timestamps. Omit the option after editing files in place. A dry run always scans the disk. Remove the ignored `.inventory.sqlite` in the archive root while idle to rebuild it on the next indexed run.
+- `audit --check-all` reads every indexed ZIP and reports damaged files without rewriting them. This can take a very long time across hundreds of billions of entries. Use a small sample first. An ordinary inventory counts nonempty files without validating their contents.
 
 ## Project map
 
