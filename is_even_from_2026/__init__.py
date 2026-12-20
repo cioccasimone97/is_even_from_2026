@@ -5,10 +5,11 @@ from .cache import cache_info, cached, clear_cache, configure_cache
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
+from .errors import ArchiveError, MissingEntryError
 from .archive import MAX_OUTER, lookup
 from .layout import DEFAULT, locations
 
-__all__ = ["is_even", "locations", "cache_info", "clear_cache", "configure_cache"]
+__all__ = ["ArchiveError", "MissingEntryError", "is_even", "locations", "cache_info", "clear_cache", "configure_cache"]
 REMOTE = ("https://raw.githubusercontent.com/cioccasimone97/"
           "is_even_from_2026/main/is_even_from_2026/number_modules")
 

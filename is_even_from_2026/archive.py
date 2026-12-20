@@ -1,5 +1,6 @@
 """Read the legacy ZIP inside a ZIP without importing Python code."""
 import io
+from .errors import ArchiveError, MissingEntryError
 import zipfile
 from contextlib import contextmanager
 
@@ -12,7 +13,7 @@ HEADER = b"def is_even(number: int) -> bool:\n"
 def _member(archive, name, limit):
     entries = archive.infolist()
     if len(entries) != 1 or entries[0].filename != name or entries[0].file_size > limit:
-        raise ValueError(f"Invalid archive member: {name}")
+        raise ArchiveError(f"Invalid archive member: {name}")
     return entries[0]
 
 
@@ -20,7 +21,7 @@ def _member(archive, name, limit):
 def source(stream, start):
     stream.seek(0, io.SEEK_END)
     if stream.tell() > MAX_OUTER:
-        raise ValueError("Oversized outer archive")
+        raise ArchiveError("Oversized outer archive")
     stream.seek(0)
     with zipfile.ZipFile(stream) as outer:
         data = outer.read(_member(outer, f"{start}.zip", MAX_INNER))
@@ -32,7 +33,7 @@ def source(stream, start):
 def _line(lines):
     line = lines.readline(257)
     if len(line) > 256:
-        raise ValueError("Oversized source line")
+        raise ArchiveError("Oversized source line")
     return line.strip() if line else None
 
 
@@ -59,15 +60,15 @@ def search(lines, number):
             if right == -1:
                 right = len(data)
             if right - left > 256:
-                raise ValueError("Oversized source line")
+                raise ArchiveError("Oversized source line")
             line = data[left:right].strip()
             if line in (prefix + b"True", prefix + b"False"):
                 result = line.endswith(b"True")
                 if result != (number % 2 == 0):
-                    raise ValueError(f"Incorrect parity entry for {number}")
+                    raise ArchiveError(f"Incorrect parity entry for {number}")
                 return result
             pos = data.find(prefix, pos + len(prefix))
-    raise ValueError(f"Missing parity entry for {number}")
+    raise MissingEntryError(f"Missing parity entry for {number}")
 
 
 def lookup(stream, start: int, number: int) -> bool:
@@ -81,10 +82,10 @@ def audit(path, width, *, start=None):
         start = int(path.stem)
     with path.open("rb") as stream, source(stream, start) as lines:
         if _line(lines) != HEADER.strip():
-            raise ValueError(f"Unexpected header in {path}")
+            raise ArchiveError(f"Unexpected header in {path}")
         for n in range(start, start + width):
             expected = f"if number == {n}: return {n % 2 == 0}".encode("ascii")
             if _line(lines) != expected:
-                raise ValueError(f"Invalid entry {n} in {path}")
+                raise ArchiveError(f"Invalid entry {n} in {path}")
         if lines.read(257).strip() or lines.read(1):
-            raise ValueError(f"Unexpected trailing data in {path}")
+            raise ArchiveError(f"Unexpected trailing data in {path}")
