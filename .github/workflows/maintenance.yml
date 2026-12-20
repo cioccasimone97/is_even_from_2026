@@ -1,0 +1,48 @@
+name: Archive maintenance
+on:
+  schedule:
+    - cron: '17 4 * * 1'
+  push:
+    branches: [main]
+    paths: ['maintenance.py', '.github/workflows/maintenance.yml']
+  workflow_dispatch:
+    inputs:
+      offset:
+        description: Optional starting archive index for a targeted audit
+        required: false
+        type: string
+permissions:
+  contents: write
+concurrency: archive-maintenance
+jobs:
+  audit:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*.py
+            /README.md
+            /.audit-offset
+            /is_even_from_2026/*.py
+            /tests/
+      - run: python3 -m unittest discover -s tests -v
+      - name: Audit, benchmark and update inventory
+        env:
+          OFFSET: ${{ inputs.offset }}
+        run: |
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then args+=(--generate); fi
+          if [[ -n "$OFFSET" ]]; then args+=(--offset "$OFFSET"); fi
+          python3 maintenance.py "${args[@]}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          if [[ -f .audit-offset ]]; then git add .audit-offset; fi
+          if ! git diff --cached --quiet; then
+            git commit -m "Refresh parity inventory and audit progress"
+            git push origin HEAD:main
+          fi

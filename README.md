@@ -1,55 +1,36 @@
 # is_even_from_2026 🚀
 
-The most advanced, deterministic, and **absolutely massive** parity-checking library of 2026.
+Why use one modulo operation when you can search a million individual Python `if` statements inside two ZIP files?
 
-Why use the boring `% 2` operator when you can have **millions of lines** of hand-crafted `if` statements dynamically loaded from nested ZIP files?
+## Archive inventory
 
-## ✨ Features
+<!-- stats -->
+[See the latest inventory and benchmark run](https://github.com/cioccasimone97/is_even_from_2026/actions/workflows/maintenance.yml)
+<!-- /stats -->
 
-- Ultra-precise even/odd detection for any integer
-- Dynamically generated modules with individual `if` statements
-- High-performance generator using multiprocessing and parallel I/O
-- Nested ZIP compression for efficient storage
-- Automatic resume from the last generated number
-- Performance testing script included
-- Optional automatic Git commit & push
+Counts come from Git paths. Only the sampled archives have their contents checked in each run.
 
-## 📁 Project Structure
-```text
-is_even_from_2026/
-└──is_even_from_2026/
-    ├── init.py                     # Main package entry point (dynamic loader)
-    ├── number_modules/             # Generated ZIP modules (organized in subfolders)
-    ├── config_generator.py         # Configuration (step size, batch settings...)
-├── generator.py                    # High-performance module generator
-└── prova.py                        # Performance testing script
+## Usage
+
+```python
+from is_even_from_2026 import is_even
+
+print(is_even(-13, fetch=True))  # False
+print(is_even(2, fetch=True))    # True
 ```
 
-## 🚀 How to Generate More Numbers
-### 1. Check Disk Space ⚠️
-Each batch (~2000 files) adds approximately **100 MB** of data. Make sure you have enough free space.
+Local archives take precedence. Distribution builds omit the archive collection to save space. Without a local archive, use `fetch=True` to request just the matching ZIP from main. This reveals the million-number range to GitHub. No archive is saved. The reader matches literal return lines and never runs downloaded code.
 
-### 2. Run the Generator
+Version 2026.2.0 returns booleans for successful lookups. Catch TypeError for non-integers, FileNotFoundError for missing local files, urllib.error.URLError for network errors, and ValueError or zipfile.BadZipFile for malformed entries or ZIPs. Negative inputs share archives with their absolute values.
 
-Generate the next batch:
-```bash
-python generator.py
-python generator.py --commit #with autocmmit on github
-```
+## Maintenance
 
-## 🧪 Test the Performance
-Run the included test script to benchmark the library:
-```bash
-python prova.py
-```
-The script will test several numbers (small, large, and very large) and show the execution time in milliseconds.
+[Archive maintenance](https://github.com/cioccasimone97/is_even_from_2026/actions/workflows/maintenance.yml) runs Mondays at 04:17 UTC. It verifies up to eight existing archives per run, checks every line against its expected value, and benchmarks three positions in the first archive. Use the manual offset input for a specific batch (zero-based position in the sorted inventory). A manual run skips generation.
 
-## 🤖 Contributing
-1. Clone the repository
-2. Run python generator.py (add --commit if you want to push automatically)
-3. Commit and push your new modules
-4. Help expand the largest is_even database in human history
+Scheduled runs add one million-number archive until the inventory reaches 500,000 archives. They fill gaps first. Failed audits stop publication. Disable the workflow to pause scheduled changes.
 
-Note: This project is a humorous demonstration of extreme over-engineering.
-In any real application, just use number % 2 == 0.
-Made with ❤️ and highly questionable life choices in 2026.
+For a **full checkout** only, install tqdm and run `python generator.py` for 2,000 archives. Add `--commit` to commit and push. The local generator scans disk and cannot see files omitted by sparse checkout.
+
+Run `python -m unittest discover -s tests -v` for isolated tests or `python prova.py` for local timing examples.
+
+This is a humorous experiment in over-engineering. In everyday Python, use `number % 2 == 0`.

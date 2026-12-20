@@ -1,5 +1,6 @@
 import io
 import zipfile
+from urllib.request import urlopen
 from pathlib import Path
 
 from .config_generator import step, files_x_folder
@@ -18,10 +19,15 @@ def _member(archive, name, limit):
 
 def _lookup(path, start, number):
     """Treat generated Python as data. Never import or extract archive contents."""
-    if path.stat().st_size > MAX_INNER + 65536:
+    return _read(path, path.name, path.stat().st_size, number)
+
+
+def _read(path, name, size, number):
+    start = int(name[:-4])
+    if size > MAX_INNER + 65536:
         raise ValueError("Oversized outer archive")
     with zipfile.ZipFile(path) as outer:
-        data = outer.read(_member(outer, path.name, MAX_INNER))
+        data = outer.read(_member(outer, name, MAX_INNER))
     with zipfile.ZipFile(io.BytesIO(data)) as inner:
         member = _member(inner, f"{start}.py", MAX_SOURCE)
         with inner.open(member) as source:
@@ -39,14 +45,19 @@ def _lookup(path, start, number):
                     return False
 
 
-def is_even(number: int) -> bool:
+def is_even(number: int, *, fetch: bool = False) -> bool:
+    """Read the local archive or, if requested, stream a missing ZIP from GitHub."""
     if not isinstance(number, int):
         raise TypeError("Please enter an integer!")
+    number = abs(int(number))
     index = number // step
     start = index * step
-    path = BASE / str(index // files_x_folder) / f"{start}.zip"
-    try:
+    folder = index // files_x_folder
+    path = BASE / str(folder) / f"{start}.zip"
+    if not fetch or path.exists():
         return _lookup(path, start, number)
-    except Exception as exc:
-        # Preserve the existing public error format for callers.
-        return f"Error: {exc}"
+    url = ("https://raw.githubusercontent.com/cioccasimone97/is_even_from_2026/"
+           f"main/is_even_from_2026/number_modules/{folder}/{path.name}")
+    with urlopen(url, timeout=15) as response:
+        data = response.read(MAX_INNER + 65537)
+    return _read(io.BytesIO(data), path.name, len(data), number)

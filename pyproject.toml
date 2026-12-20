@@ -4,7 +4,12 @@ build-backend = "hatchling.build"
 
 [project]
 name = "is_even_from_2026"
-version = "2026.1.1"
+version = "2026.2.0"
 description = "Controllo parità definitivo."
 readme = "README.md"
 requires-python = ">=3.8"
+dependencies = ["tqdm>=4.66"]
+license = "MIT"
+
+[tool.hatch.build]
+exclude = ["/is_even_from_2026/number_modules/**", "**/*.part"]

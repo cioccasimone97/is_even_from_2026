@@ -48,3 +48,22 @@ class ArchiveTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             parity._lookup(path, 0, 1)
         self.assertEqual(list(self.base.iterdir()), [path])
+
+    def test_signed_inputs_and_missing_archive(self):
+        generator.write_module((0, 5, self.base / "0"))
+        with patch.multiple(parity, BASE=self.base, step=5, files_x_folder=2):
+            self.assertIs(parity.is_even(-2), True)
+            self.assertIs(parity.is_even(-3), False)
+            with self.assertRaises(TypeError):
+                parity.is_even("2")
+            with self.assertRaises(FileNotFoundError):
+                parity.is_even(5)
+            data = (self.base / "0/0.zip").read_bytes()
+            (self.base / "0/0.zip").unlink()
+            with patch.object(parity, "urlopen", return_value=io.BytesIO(data)) as get:
+                self.assertIs(parity.is_even(-3, fetch=True), False)
+                get.assert_called_once()
+            self.assertFalse((self.base / "0/0.zip").exists())
+            with patch.object(parity, "urlopen", return_value=io.BytesIO(b"bad")):
+                with self.assertRaises(zipfile.BadZipFile):
+                    parity.is_even(0, fetch=True)

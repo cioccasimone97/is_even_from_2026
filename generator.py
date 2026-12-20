@@ -39,7 +39,7 @@ def write_module(task):
     name = f"{start}.zip"
     tmp = tempfile.NamedTemporaryFile(dir=directory, suffix=".part", delete=False)
     try:
-        with tmp, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as outer:
+        with tmp, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as outer:
             with outer.open(name, "w") as stream:
                 with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as inner:
                     with inner.open(f"{start}.py", "w") as source:
