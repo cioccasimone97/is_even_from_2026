@@ -11,7 +11,21 @@ MANIFEST = Path(__file__).with_name("locations.json")
 
 @lru_cache(maxsize=1)
 def locations():
-    return json.loads(MANIFEST.read_text(encoding="utf-8")) if MANIFEST.exists() else {}
+    data = json.loads(MANIFEST.read_text(encoding="utf-8")) if MANIFEST.exists() else {}
+    if "ranges" not in data:
+        return data
+    return {str(i): folder for start, end, folder in data["ranges"]
+            for i in range(start, end + 1)}
+
+
+def compact(mapping):
+    ranges = []
+    for index, folder in sorted(mapping.items()):
+        if ranges and ranges[-1][1] + 1 == index and ranges[-1][2] == folder:
+            ranges[-1][1] = index
+        else:
+            ranges.append([index, index, folder])
+    return {"ranges": ranges}
 
 
 @dataclass(frozen=True)

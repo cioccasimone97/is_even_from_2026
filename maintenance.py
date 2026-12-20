@@ -9,7 +9,7 @@ from pathlib import Path
 
 from is_even_from_2026.archive import audit
 from is_even_from_2026.inventory import Inventory, check_checkout
-from is_even_from_2026.layout import MANIFEST, locations
+from is_even_from_2026.layout import MANIFEST, locations, compact
 
 README = Path(__file__).with_name("README.md")
 
@@ -39,7 +39,7 @@ def replace_text(path, text):
 def refresh(inventory, summary):
     before, rest = README.read_text(encoding="utf-8").split("<!-- stats -->")
     _, after = rest.split("<!-- /stats -->")
-    manifest = json.dumps(inventory.alternate_locations(), sort_keys=True)
+    manifest = json.dumps(compact(inventory.alternate_locations()), separators=(",", ":"))
     replace_text(MANIFEST, manifest + "\n")
     locations.cache_clear()
     replace_text(README, before + "<!-- stats -->\n" + summary + "\n<!-- /stats -->" + after)
