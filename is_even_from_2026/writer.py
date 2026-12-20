@@ -1,0 +1,59 @@
+"""Bounded generation with atomic publication of each completed archive."""
+import os
+import tempfile
+import zipfile
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from pathlib import Path
+
+from .archive import HEADER
+
+
+def _write_source(source, start, width):
+    source.write(HEADER)
+    end = start + width
+    for first in range(start, end, 4096):
+        chunk = "".join(
+            f"    if number == {i}: return {i % 2 == 0}\n"
+            for i in range(first, min(first + 4096, end))
+        )
+        source.write(chunk.encode("ascii"))
+
+
+def write_module(task):
+    """Stream both compression layers and publish only a completed archive."""
+    start, width, directory = task
+    directory.mkdir(parents=True, exist_ok=True)
+    name = f"{start}.zip"
+    tmp = tempfile.NamedTemporaryFile(dir=directory, suffix=".part", delete=False)
+    try:
+        with tmp, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as outer:
+            with outer.open(name, "w") as stream:
+                with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as inner:
+                    with inner.open(f"{start}.py", "w") as source:
+                        _write_source(source, start, width)
+        os.replace(tmp.name, directory / name)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+    return start
+
+
+def generate(tasks, workers):
+    if workers < 1:
+        raise ValueError("Expected a positive worker count")
+    if workers == 1:
+        yield from map(write_module, tasks)
+        return
+    tasks = iter(tasks)
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        pending = set()
+        while True:
+            while len(pending) < 2 * workers:
+                task = next(tasks, None)
+                if task is None:
+                    break
+                pending.add(pool.submit(write_module, task))
+            if not pending:
+                break
+            done, pending = wait(pending, return_when=FIRST_COMPLETED)
+            for future in done:
+                yield future.result()

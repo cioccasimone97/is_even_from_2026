@@ -1,0 +1,62 @@
+"""Read the legacy ZIP inside a ZIP without importing Python code."""
+import io
+import zipfile
+from contextlib import contextmanager
+
+MAX_INNER = 16 * 1024 * 1024
+MAX_OUTER = MAX_INNER + 65536
+MAX_SOURCE = 128 * 1024 * 1024
+HEADER = b"def is_even(number: int) -> bool:\n"
+
+
+def _member(archive, name, limit):
+    entries = archive.infolist()
+    if len(entries) != 1 or entries[0].filename != name or entries[0].file_size > limit:
+        raise ValueError(f"Invalid archive member: {name}")
+    return entries[0]
+
+
+@contextmanager
+def source(stream, start):
+    stream.seek(0, io.SEEK_END)
+    if stream.tell() > MAX_OUTER:
+        raise ValueError("Oversized outer archive")
+    stream.seek(0)
+    with zipfile.ZipFile(stream) as outer:
+        data = outer.read(_member(outer, f"{start}.zip", MAX_INNER))
+    with zipfile.ZipFile(io.BytesIO(data)) as inner:
+        with inner.open(_member(inner, f"{start}.py", MAX_SOURCE)) as lines:
+            yield lines
+
+
+def _line(lines):
+    line = lines.readline(257)
+    if len(line) > 256:
+        raise ValueError("Oversized source line")
+    return line.strip() if line else None
+
+
+def lookup(stream, start: int, number: int) -> bool:
+    prefix = f"if number == {number}: return ".encode("ascii")
+    yes, no = prefix + b"True", prefix + b"False"
+    with source(stream, start) as lines:
+        while (line := _line(lines)) is not None:
+            if line == yes:
+                return True
+            if line == no:
+                return False
+    raise ValueError(f"Missing parity entry for {number}")
+
+
+def audit(path, width):
+    """Check all entries in order and read to EOF for ZIP checksum validation."""
+    start = int(path.stem)
+    with path.open("rb") as stream, source(stream, start) as lines:
+        if _line(lines) != HEADER.strip():
+            raise ValueError(f"Unexpected header in {path}")
+        for n in range(start, start + width):
+            expected = f"if number == {n}: return {n % 2 == 0}".encode("ascii")
+            if _line(lines) != expected:
+                raise ValueError(f"Invalid entry {n} in {path}")
+        if lines.read(257).strip() or lines.read(1):
+            raise ValueError(f"Unexpected trailing data in {path}")

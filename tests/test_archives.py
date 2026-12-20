@@ -6,6 +6,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import generator
+from is_even_from_2026.archive import audit, lookup
+from is_even_from_2026.inventory import Inventory
+from is_even_from_2026.layout import Layout
+from is_even_from_2026.writer import generate
 import is_even_from_2026 as parity
 
 
@@ -22,13 +26,13 @@ class ArchiveTests(unittest.TestCase):
         missing = list(generator.missing_modules(self.base, 2, 5, 2))
         self.assertEqual([task[0] for task in missing], [5, 20])
         generator.write_module(missing[0])
-        with patch.multiple(parity, BASE=self.base, step=5, files_x_folder=2):
+        with patch.object(parity, "DEFAULT", Layout(self.base, 5, 2)):
             for number in range(20):
                 self.assertIs(parity.is_even(number), number % 2 == 0)
 
     def test_interrupted_write(self):
         task = next(generator.missing_modules(self.base, 1, 5, 2))
-        with patch.object(generator.os, "replace", side_effect=OSError):
+        with patch("is_even_from_2026.writer.os.replace", side_effect=OSError):
             with self.assertRaises(OSError):
                 generator.write_module(task)
         self.assertEqual(list(task[2].iterdir()), [])
@@ -44,14 +48,17 @@ class ArchiveTests(unittest.TestCase):
         path = self.base / "0.zip"
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as outer:
             outer.writestr("0.zip", data.getvalue())
-        self.assertIs(parity._lookup(path, 0, 0), True)
+        with path.open("rb") as stream:
+            self.assertIs(lookup(stream, 0, 0), True)
+            with self.assertRaises(ValueError):
+                lookup(stream, 0, 1)
         with self.assertRaises(ValueError):
-            parity._lookup(path, 0, 1)
+            audit(path, 2)
         self.assertEqual(list(self.base.iterdir()), [path])
 
     def test_signed_inputs_and_missing_archive(self):
         generator.write_module((0, 5, self.base / "0"))
-        with patch.multiple(parity, BASE=self.base, step=5, files_x_folder=2):
+        with patch.object(parity, "DEFAULT", Layout(self.base, 5, 2)):
             self.assertIs(parity.is_even(-2), True)
             self.assertIs(parity.is_even(-3), False)
             with self.assertRaises(TypeError):
@@ -67,3 +74,37 @@ class ArchiveTests(unittest.TestCase):
             with patch.object(parity, "urlopen", return_value=io.BytesIO(b"bad")):
                 with self.assertRaises(zipfile.BadZipFile):
                     parity.is_even(0, fetch=True)
+
+    def test_inventory_and_manual_audit(self):
+        layout = Layout(self.base, 5, 2)
+        tasks = Inventory.scan(layout).missing(4)
+        self.assertEqual(list(generate(tasks, 1)), [0, 5, 10, 15])
+        layout.canonical(1).unlink()
+        moved = self.base / "0/10.zip"
+        layout.canonical(2).rename(moved)
+        inventory = Inventory.scan(layout)
+        self.assertEqual(inventory.holes, 1)
+        self.assertEqual(inventory.alternate_locations(), {2: "0"})
+        self.assertEqual(inventory.path(2), moved)
+        audit(moved, 5)
+        with patch("is_even_from_2026.layout.locations", return_value={"2": "0"}):
+            self.assertEqual(layout.resolve(2), moved)
+            generator.write_module((10, 5, self.base / "1"))
+            self.assertEqual(layout.resolve(2), layout.canonical(2))
+        self.assertEqual(Inventory.scan(layout).duplicates, 1)
+
+    def test_dry_run_never_publishes(self):
+        empty = Inventory(Layout(self.base, 5, 2))
+        with patch("generator.check_checkout"), patch("generator.Inventory.scan", return_value=empty):
+            with patch("generator.publish") as publish, patch("generator.generate") as generate_mock:
+                generator.generate_progressive_modules(True, count=1, dry_run=True)
+                generator.generate_progressive_modules(True, gaps_only=True)
+                publish.assert_not_called()
+                generate_mock.assert_not_called()
+        self.assertEqual(list(self.base.iterdir()), [])
+
+    def test_empty_archive_is_missing(self):
+        layout = Layout(self.base, 5, 2)
+        layout.canonical(0).parent.mkdir()
+        layout.canonical(0).touch()
+        self.assertEqual(next(Inventory.scan(layout).missing(1))[0], 0)

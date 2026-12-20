@@ -1,4 +1,6 @@
-# config_generator.py
-step=1000000
-files_to_generate=2000
-files_x_folder=50000
+"""Archive geometry is part of the on-disk format. Keep historical values."""
+step = 1_000_000
+files_x_folder = 50_000
+
+# Default size of a manual generation run.
+files_to_generate = 2_000

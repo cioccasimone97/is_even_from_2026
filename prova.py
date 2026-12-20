@@ -1,30 +1,32 @@
+"""Time individual lookups without doing work at import time."""
+import argparse
 import time
+import zipfile
+
 from is_even_from_2026 import is_even
 
-def test_is_even(number):
-    start_time = time.perf_counter()
-    try:
-        risultato = is_even(number)
-        end_time = time.perf_counter()
-        
-        durata = (end_time - start_time) * 1000
-        
-        print(f"Number: {number:<15} | Even: {str(risultato):<10} | Time: {durata:>8.2f} ms")
-    except Exception as e:
-        print(f"Error during testing of {number}: {e}")
+SAMPLES = (2, 13, 1_000_001, 5_000_000_000, 50_000_000_007, 101_999_000_000, 101_999_000_001)
 
-# --- TEST ---
 
-print("-" * 60)
-print(f"{'IS_EVEN PERFORMANCE TEST':^60}")
-print("-" * 60)
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("numbers", nargs="*", type=int)
+    parser.add_argument("--fetch", action="store_true", help="Allow requests to GitHub")
+    args = parser.parse_args()
+    failed = False
+    for number in args.numbers or SAMPLES:
+        start = time.perf_counter()
+        try:
+            result = is_even(number, fetch=args.fetch)
+        except (OSError, ValueError, zipfile.BadZipFile) as exc:
+            print(f"{number}: {exc}")
+            failed = True
+            continue
+        elapsed = (time.perf_counter() - start) * 1000
+        print(f"{number:>16}  even={str(result):5}  {elapsed:9.2f} ms")
+        failed |= result != (number % 2 == 0)
+    return int(failed)
 
-test_is_even(2)
-test_is_even(13)
-test_is_even(1_000_001)
-test_is_even(5_000_000_000)
-test_is_even(50_000_000_007)
-test_is_even(101_999_000_000)
-test_is_even(101_999_000_001)
 
-print("-" * 60)
+if __name__ == "__main__":
+    raise SystemExit(main())
