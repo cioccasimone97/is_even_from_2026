@@ -48,10 +48,23 @@ def generate_progressive_modules(do_commit=False, *, count=files_to_generate,
     from tqdm import tqdm
 
     if workers is None:
-        workers = min(8, os.cpu_count() or 1)
+        workers = default_workers()
     starts = list(tqdm(generate(tasks, workers), total=count, unit="archive"))
     if do_commit:
         publish(starts)
+
+
+def default_workers():
+    cpus = os.cpu_count() or 1
+    try:
+        cpus = len(os.sched_getaffinity(0))
+    except (AttributeError, OSError):
+        pass
+    try:
+        memory = os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+        return max(1, min(8, cpus, memory // (128 * 1024 ** 2)))
+    except (AttributeError, OSError, ValueError):
+        return min(8, cpus)
 
 
 def main():
