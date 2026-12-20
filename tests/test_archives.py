@@ -108,3 +108,9 @@ class ArchiveTests(unittest.TestCase):
         layout.canonical(0).parent.mkdir()
         layout.canonical(0).touch()
         self.assertEqual(next(Inventory.scan(layout).missing(1))[0], 0)
+
+    def test_split_search(self):
+        from is_even_from_2026.archive import search
+        with patch("is_even_from_2026.archive.CHUNK", 7):
+            data = b"# if number == 12: return False\n    if number == 12: return True"
+            self.assertTrue(search(io.BytesIO(data), 12))

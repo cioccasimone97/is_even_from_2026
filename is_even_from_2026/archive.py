@@ -36,16 +36,40 @@ def _line(lines):
     return line.strip() if line else None
 
 
-def lookup(stream, start: int, number: int) -> bool:
+CHUNK = 512 * 1024
+
+
+def blocks(lines):
+    while True:
+        data = lines.read(CHUNK)
+        if not data:
+            return
+        if not data.endswith(b"\n"):
+            data += lines.readline(257)
+        yield data
+
+
+def search(lines, number):
     prefix = f"if number == {number}: return ".encode("ascii")
-    yes, no = prefix + b"True", prefix + b"False"
-    with source(stream, start) as lines:
-        while (line := _line(lines)) is not None:
-            if line == yes:
-                return True
-            if line == no:
-                return False
+    for data in blocks(lines):
+        pos = data.find(prefix)
+        while pos >= 0:
+            left = data.rfind(b"\n", 0, pos) + 1
+            right = data.find(b"\n", pos)
+            if right == -1:
+                right = len(data)
+            if right - left > 256:
+                raise ValueError("Oversized source line")
+            line = data[left:right].strip()
+            if line in (prefix + b"True", prefix + b"False"):
+                return line.endswith(b"True")
+            pos = data.find(prefix, pos + len(prefix))
     raise ValueError(f"Missing parity entry for {number}")
+
+
+def lookup(stream, start: int, number: int) -> bool:
+    with source(stream, start) as lines:
+        return search(lines, number)
 
 
 def audit(path, width):
