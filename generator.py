@@ -1,5 +1,7 @@
 """Generate archives manually from a full checkout."""
 import argparse
+from contextlib import nullcontext
+from is_even_from_2026.locking import exclusive
 import os
 import subprocess
 
@@ -33,25 +35,26 @@ def generate_progressive_modules(do_commit=False, *, count=files_to_generate,
     check_checkout()
     if count < 0:
         raise ValueError("Count must be nonnegative")
-    inventory = Inventory.scan(indexed=indexed and not dry_run)
-    if gaps_only:
-        count = min(count, inventory.holes)
-    tasks = inventory.missing(count)
-    if dry_run:
-        for start, _, folder in tasks:
-            print(folder / f"{start}.zip")
-        return
-    if not count:
-        print("No archives to generate.")
-        return
+    with nullcontext() if dry_run else exclusive(ROOT):
+        inventory = Inventory.scan(indexed=indexed and not dry_run)
+        if gaps_only:
+            count = min(count, inventory.holes)
+        tasks = inventory.missing(count)
+        if dry_run:
+            for start, _, folder in tasks:
+                print(folder / f"{start}.zip")
+            return
+        if not count:
+            print("No archives to generate.")
+            return
 
-    from tqdm import tqdm
+        from tqdm import tqdm
 
-    if workers is None:
-        workers = default_workers()
-    starts = list(tqdm(generate(tasks, workers), total=count, unit="archive"))
-    if do_commit:
-        publish(starts)
+        if workers is None:
+            workers = default_workers()
+        starts = list(tqdm(generate(tasks, workers), total=count, unit="archive"))
+        if do_commit:
+            publish(starts)
 
 
 def default_workers():

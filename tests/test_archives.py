@@ -99,7 +99,7 @@ class ArchiveTests(unittest.TestCase):
 
     def test_dry_run_never_publishes(self):
         empty = Inventory(Layout(self.base, 5, 2))
-        with patch("generator.check_checkout"), patch("generator.Inventory.scan", return_value=empty):
+        with patch("generator.exclusive"), patch("generator.check_checkout"), patch("generator.Inventory.scan", return_value=empty):
             with patch("generator.publish") as publish, patch("generator.generate") as generate_mock:
                 generator.generate_progressive_modules(True, count=1, dry_run=True)
                 generator.generate_progressive_modules(True, gaps_only=True)

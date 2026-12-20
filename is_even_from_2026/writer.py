@@ -24,6 +24,9 @@ def write_module(task):
     start, width, directory = task
     directory.mkdir(parents=True, exist_ok=True)
     name = f"{start}.zip"
+    target = directory / name
+    if target.exists() and target.stat().st_size:
+        raise FileExistsError(target)
     tmp = tempfile.NamedTemporaryFile(dir=directory, suffix=".part", delete=False)
     try:
         with tmp, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as outer:
