@@ -20,7 +20,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
@@ -28,6 +28,7 @@ jobs:
             /README.md
             /.audit-offset
             /is_even_from_2026/*.py
+            /is_even_from_2026/locations.json
             /tests/
       - run: python3 -m unittest discover -s tests -v
       - name: Audit, benchmark and update inventory
@@ -40,7 +41,7 @@ jobs:
           python3 maintenance.py "${args[@]}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add README.md
+          git add README.md is_even_from_2026/locations.json
           if [[ -f .audit-offset ]]; then git add .audit-offset; fi
           if ! git diff --cached --quiet; then
             git commit -m "Refresh parity inventory and audit progress"

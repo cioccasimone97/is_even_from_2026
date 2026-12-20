@@ -6,6 +6,7 @@ import zipfile
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from pathlib import Path
 
+from is_even_from_2026 import locations
 from is_even_from_2026.config_generator import step, files_to_generate, files_x_folder
 
 BASE = Path(__file__).resolve().parent / "is_even_from_2026" / "number_modules"
@@ -25,6 +26,9 @@ def missing_modules(base, count, width, per_folder):
         for offset in range(per_folder):
             start = (folder * per_folder + offset) * width
             if f"{start}.zip" not in present:
+                other = locations().get(str(start // width))
+                if other and other.isdigit() and (base / other / f"{start}.zip").is_file():
+                    continue
                 yield start, width, directory
                 count -= 1
                 if not count:

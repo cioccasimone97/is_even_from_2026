@@ -1,4 +1,6 @@
 import io
+import json
+from functools import lru_cache
 import zipfile
 from urllib.request import urlopen
 from pathlib import Path
@@ -8,6 +10,12 @@ from .config_generator import step, files_x_folder
 BASE = Path(__file__).resolve().parent / "number_modules"
 MAX_INNER = 16 * 1024 * 1024
 MAX_SOURCE = 128 * 1024 * 1024
+
+
+@lru_cache(maxsize=1)
+def locations():
+    path = Path(__file__).with_name("locations.json")
+    return json.loads(path.read_text()) if path.exists() else {}
 
 
 def _member(archive, name, limit):
@@ -54,6 +62,10 @@ def is_even(number: int, *, fetch: bool = False) -> bool:
     start = index * step
     folder = index // files_x_folder
     path = BASE / str(folder) / f"{start}.zip"
+    alternate = locations().get(str(index))
+    if alternate and alternate.isdigit() and not path.exists():
+        folder = alternate
+        path = BASE / folder / path.name
     if not fetch or path.exists():
         return _lookup(path, start, number)
     url = ("https://raw.githubusercontent.com/cioccasimone97/is_even_from_2026/"

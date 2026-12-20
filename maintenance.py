@@ -1,6 +1,7 @@
 """Run on a sparse checkout of main. Inventory Git paths, never the sparse disk."""
 import argparse
 import io
+import json
 import os
 import subprocess
 import time
@@ -41,15 +42,28 @@ def main():
     names = subprocess.check_output(
         ["git", "ls-tree", "-r", "--name-only", "HEAD", "--", str(ROOT)], text=True)
     indices = set()
+    misplaced = {}
+    duplicates = 0
     for name in names.splitlines():
         p = Path(name)
         if p.suffix != ".zip":
             continue
         index = int(p.stem) // step
-        if index < 0 or p != path_for(index):
+        if index < 0 or not p.parent.name.isdigit() or p.name != path_for(index).name:
             raise ValueError(f"Unexpected archive path {p}")
+        if index in indices:
+            duplicates += 1
+        if p == path_for(index):
+            misplaced.pop(index, None)
+        elif index not in indices:
+            misplaced[index] = p.parent.name
         indices.add(index)
     del names
+    Path("is_even_from_2026/locations.json").write_text(json.dumps(misplaced, sort_keys=True) + "\n")
+
+    def actual(i):
+        return ROOT / misplaced[i] / path_for(i).name if i in misplaced else path_for(i)
+
     ordered = sorted(indices)
     if not ordered:
         raise ValueError("No archives in Git tree")
@@ -58,11 +72,11 @@ def main():
     if not 0 <= offset < len(ordered):
         raise ValueError("Offset outside inventory")
     sample = ordered[offset:offset + 8]
-    paths = [str(path_for(i)) for i in sample]
+    paths = [str(actual(i)) for i in sample]
     subprocess.run(["git", "sparse-checkout", "add", "--stdin"],
                    input="".join("/" + p + "\n" for p in paths), text=True, check=True)
     for i in sample:
-        audit(path_for(i))
+        audit(actual(i))
     if args.offset is None:
         cursor.write_text(str((offset + len(sample)) % len(ordered)) + "\n")
     first = next(i for i in range(len(indices) + 1) if i not in indices)
@@ -77,6 +91,7 @@ def main():
     summary = [
         f"**{len(indices):,} archives** · {len(indices)*step:,} indexed nonnegative integers",
         f"First missing integer: {first*step:,} · Missing blocks below maximum: {max(indices)+1-len(indices):,}",
+        f"Alternate locations: {len(misplaced):,} · Duplicate paths: {duplicates:,}",
         f"Last audit: {len(sample)} existing archives passed (inventory offset {offset:,}).",
     ]
     readme = Path("README.md")
@@ -90,7 +105,7 @@ def main():
         print("\n| Integer | Lookup (ms) |\n|---:|---:|", file=out)
         for n in (start, start + step // 2, start + step - 1):
             t = time.perf_counter()
-            result = _lookup(path_for(sample[0]), start, n)
+            result = _lookup(actual(sample[0]), start, n)
             elapsed = (time.perf_counter() - t) * 1000
             if result != (n % 2 == 0):
                 raise ValueError(n)
