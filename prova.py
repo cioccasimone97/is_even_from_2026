@@ -15,7 +15,8 @@ import tracemalloc
 from pathlib import Path
 
 from is_even_from_2026 import clear_cache
-from is_even_from_2026.writer import generate
+from is_even_from_2026.writer import generate, write_module, PROFILES
+from is_even_from_2026.archive import lookup
 
 
 def throughput(workers, count, width):
@@ -30,6 +31,29 @@ def throughput(workers, count, width):
               f"mean_zip_bytes={size / count:.0f}")
 
 
+def compare(width):
+    for version in (1, 2):
+        for profile in PROFILES:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "0.zip"
+                t = time.perf_counter()
+                write_module((0, width, path.parent, version, profile))
+                elapsed = time.perf_counter() - t
+                with zipfile.ZipFile(path) as outer:
+                    from io import BytesIO
+                    with zipfile.ZipFile(BytesIO(outer.read("0.zip"))) as inner:
+                        raw = sum(e.file_size for e in inner.infolist())
+                size = path.stat().st_size
+                t = time.perf_counter()
+                with path.open("rb") as stream:
+                    result = lookup(stream, 0, width - 1)
+                latency = (time.perf_counter() - t) * 1000
+                if result != ((width - 1) % 2 == 0):
+                    raise ValueError("Lookup mismatch")
+                print(f"V{version} {profile} bytes={size} ratio={raw/size:.2f} "
+                      f"build_and_verify_s={elapsed:.3f} last_lookup_ms={latency:.2f}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("numbers", nargs="*", type=int)
@@ -40,13 +64,18 @@ def main():
     parser.add_argument("--workers", type=int, nargs="+")
     parser.add_argument("--count", type=int, default=4)
     parser.add_argument("--width", type=int, default=10000)
+    parser.add_argument("--compare", action="store_true")
     args = parser.parse_args()
+    if args.width > 1_000_000:
+        parser.error("Maximum width is one million")
     if min(args.repeat, args.count, args.width) < 1:
         parser.error("Expected positive counts")
     if args.memory:
         tracemalloc.start()
     failed = False
-    if args.workers:
+    if args.compare:
+        compare(args.width)
+    elif args.workers:
         for workers in args.workers:
             throughput(workers, args.count, args.width)
     else:
