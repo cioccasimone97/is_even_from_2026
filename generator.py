@@ -1,5 +1,7 @@
 """Generate archives manually from a full checkout."""
 import argparse
+import logging
+import json
 from contextlib import nullcontext
 from is_even_from_2026.locking import exclusive
 import os
@@ -53,6 +55,7 @@ def generate_progressive_modules(do_commit=False, *, count=files_to_generate,
         if workers is None:
             workers = default_workers()
         starts = list(tqdm(generate(tasks, workers), total=count, unit="archive"))
+        logging.info(json.dumps({"event": "generated", "count": len(starts), "workers": workers}))
         if do_commit:
             publish(starts)
 
@@ -79,7 +82,10 @@ def main():
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--commit", action="store_true", help="Commit and push generated files")
     parser.add_argument("--clean-parts", action="store_true")
+    parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
+    if args.verbose:
+        logging.basicConfig(level=logging.INFO, format="%(message)s")
     if args.clean_parts:
         check_checkout()
         with nullcontext() if args.dry_run else exclusive(ROOT):

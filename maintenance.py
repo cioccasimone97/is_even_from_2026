@@ -1,5 +1,6 @@
 """Inspect a full checkout. Writes metadata only with --refresh."""
 import argparse
+import logging
 from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 import json
@@ -51,7 +52,10 @@ def main():
     parser.add_argument("--limit", type=int, default=8)
     parser.add_argument("--refresh", action="store_true", help="Update README and locations.json")
     parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
+    if args.verbose:
+        logging.basicConfig(level=logging.INFO, format="%(message)s")
     if args.workers < 1:
         parser.error("Expected positive workers")
     check_checkout()
@@ -69,6 +73,7 @@ def main():
             for _ in pool.map(verify, paths, chunksize=4):
                 pass
     summary = report(inventory, args.offset, len(sample))
+    logging.info(json.dumps({"event": "audited", "count": len(sample), "offset": args.offset}))
     print(summary)
     if args.refresh:
         refresh(inventory, summary)
