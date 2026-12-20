@@ -29,11 +29,11 @@ def publish(starts):
 
 
 def generate_progressive_modules(do_commit=False, *, count=files_to_generate,
-                                 workers=None, gaps_only=False, dry_run=False):
+                                 workers=None, gaps_only=False, dry_run=False, indexed=False):
     check_checkout()
     if count < 0:
         raise ValueError("Count must be nonnegative")
-    inventory = Inventory.scan()
+    inventory = Inventory.scan(indexed=indexed and not dry_run)
     if gaps_only:
         count = min(count, inventory.holes)
     tasks = inventory.missing(count)
@@ -56,6 +56,7 @@ def generate_progressive_modules(do_commit=False, *, count=files_to_generate,
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--indexed", action="store_true")
     parser.add_argument("--count", type=int, default=files_to_generate)
     parser.add_argument("--workers", type=int)
     parser.add_argument("--gaps-only", action="store_true")
@@ -63,7 +64,7 @@ def main():
     parser.add_argument("--commit", action="store_true", help="Commit and push generated files")
     args = parser.parse_args()
     generate_progressive_modules(args.commit, count=args.count, workers=args.workers,
-                                 gaps_only=args.gaps_only, dry_run=args.dry_run)
+                                 gaps_only=args.gaps_only, dry_run=args.dry_run, indexed=args.indexed)
 
 
 if __name__ == "__main__":

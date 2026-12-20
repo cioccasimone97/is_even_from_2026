@@ -208,3 +208,6 @@ __marimo__/
 
 # Cartelle temporanee generate dallo script
 temp_extracted/
+.inventory.sqlite*
+*.part
+.parity.lock
