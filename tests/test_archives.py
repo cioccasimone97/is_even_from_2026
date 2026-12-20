@@ -140,3 +140,12 @@ class ArchiveTests(unittest.TestCase):
         with patch.object(parity, "DEFAULT", layout):
             self.assertTrue(parity.is_even(10000))
             self.assertEqual(parity.is_even_many([9999, 10000, 10002]), [False, True, True])
+
+    def test_inventory_detects_corrupt_nonempty_file(self):
+        layout = Layout(self.base, 5, 2)
+        path = layout.canonical(0)
+        path.parent.mkdir()
+        path.write_bytes(b"bad")
+        bad = list(Inventory.scan(layout).invalid())
+        self.assertEqual([item[0] for item in bad], [path])
+        self.assertEqual(path.read_bytes(), b"bad")

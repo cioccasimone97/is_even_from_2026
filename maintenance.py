@@ -53,7 +53,11 @@ def main():
     parser.add_argument("--refresh", action="store_true", help="Update README and locations.json")
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument("--check-all", action="store_true",
+                        help="Report damaged ZIPs without modifying them")
     args = parser.parse_args()
+    if args.check_all and args.refresh:
+        parser.error("--check-all is read-only")
     if args.verbose:
         logging.basicConfig(level=logging.INFO, format="%(message)s")
     if args.workers < 1:
@@ -62,6 +66,15 @@ def main():
     inventory = Inventory.scan()
     if not 0 <= args.offset < len(inventory.folders) or args.limit <= 0:
         parser.error("Choose an existing offset and positive limit in a full checkout")
+    if args.check_all:
+        failures = 0
+        for path, error in inventory.invalid():
+            print(f"{path}: {error}")
+            failures += 1
+        print(f"Checked {len(inventory.folders)} archives, {failures} invalid")
+        if failures:
+            raise SystemExit(1)
+        return
     sample = sorted(inventory.folders)[args.offset:args.offset + args.limit]
     verify = partial(audit, width=inventory.layout.width)
     paths = map(inventory.path, sample)

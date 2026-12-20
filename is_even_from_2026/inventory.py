@@ -1,5 +1,8 @@
 """On-disk inventory shared by generation and manual maintenance."""
 import os
+import zipfile
+import zlib
+from .archive import audit
 import json
 import sqlite3
 from contextlib import closing
@@ -77,6 +80,15 @@ class Inventory:
                         continue
                 result.folders[index] = directory.name
         return result
+
+    def invalid(self):
+        """Check each selected archive without changing or removing any file."""
+        for index in sorted(self.folders):
+            path = self.path(index)
+            try:
+                audit(path, self.layout.width)
+            except (ValueError, zipfile.BadZipFile, EOFError, zlib.error, RuntimeError) as exc:
+                yield path, str(exc)
 
     @property
     def holes(self):
