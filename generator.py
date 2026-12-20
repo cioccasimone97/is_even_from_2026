@@ -50,11 +50,16 @@ def generate_progressive_modules(do_commit=False, *, count=files_to_generate,
             print("No archives to generate.")
             return
 
-        from tqdm import tqdm
 
         if workers is None:
             workers = default_workers()
-        starts = list(tqdm(generate(tasks, workers), total=count, unit="archive"))
+        results = generate(tasks, workers)
+        try:
+            from tqdm import tqdm
+        except ImportError:
+            starts = list(results)
+        else:
+            starts = list(tqdm(results, total=count, unit="archive"))
         logging.info(json.dumps({"event": "generated", "count": len(starts), "workers": workers}))
         if do_commit:
             publish(starts)
