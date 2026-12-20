@@ -80,14 +80,22 @@ def main():
     if args.offset is None:
         cursor.write_text(str((offset + len(sample)) % len(ordered)) + "\n")
     first = next(i for i in range(len(indices) + 1) if i not in indices)
-    if args.generate and len(indices) < 500000:
+    # Rebuild only the 78 known gaps within the original inventory.
+    repairs = 78 if (os.getenv("GITHUB_EVENT_NAME") == "push"
+                     and len(indices) == 456000 and max(indices) == 456077) else 0
+    additions = []
+    for _ in range(repairs or int(args.generate and len(indices) < 500000)):
+        if repairs and first >= 456078:
+            break
         new = path_for(first)
         write_module((first * step, step, new.parent))
         audit(new)
-        subprocess.run(["git", "add", "--sparse", "--", str(new)], check=True)
+        additions.append(str(new))
         indices.add(first)
         while first in indices:
             first += 1
+    if additions:
+        subprocess.run(["git", "add", "--sparse", "--", *additions], check=True)
     summary = [
         f"**{len(indices):,} archives** · {len(indices)*step:,} indexed nonnegative integers",
         f"First missing integer: {first*step:,} · Missing blocks below maximum: {max(indices)+1-len(indices):,}",
