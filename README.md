@@ -5,7 +5,13 @@ Why use one modulo operation when you can search a million individual Python `if
 ## Archive inventory
 
 <!-- stats -->
-[See the latest inventory and benchmark run](https://github.com/cioccasimone97/is_even_from_2026/actions/workflows/maintenance.yml)
+**456,000 archives** · 456,000,000,000 indexed nonnegative integers
+
+First missing integer: 102,050,000,000 · Missing blocks below maximum: 78
+
+Alternate locations: 546 · Duplicate paths: 0
+
+Last audit: 8 existing archives passed (inventory offset 0).
 <!-- /stats -->
 
 Counts come from Git paths. Only the sampled archives have their contents checked in each run.
