@@ -62,7 +62,10 @@ def search(lines, number):
                 raise ValueError("Oversized source line")
             line = data[left:right].strip()
             if line in (prefix + b"True", prefix + b"False"):
-                return line.endswith(b"True")
+                result = line.endswith(b"True")
+                if result != (number % 2 == 0):
+                    raise ValueError(f"Incorrect parity entry for {number}")
+                return result
             pos = data.find(prefix, pos + len(prefix))
     raise ValueError(f"Missing parity entry for {number}")
 
@@ -72,9 +75,10 @@ def lookup(stream, start: int, number: int) -> bool:
         return search(lines, number)
 
 
-def audit(path, width):
+def audit(path, width, *, start=None):
     """Check all entries in order and read to EOF for ZIP checksum validation."""
-    start = int(path.stem)
+    if start is None:
+        start = int(path.stem)
     with path.open("rb") as stream, source(stream, start) as lines:
         if _line(lines) != HEADER.strip():
             raise ValueError(f"Unexpected header in {path}")

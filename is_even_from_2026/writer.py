@@ -5,7 +5,7 @@ import zipfile
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from pathlib import Path
 
-from .archive import HEADER
+from .archive import HEADER, audit
 
 
 def _write_source(source, start, width):
@@ -31,6 +31,7 @@ def write_module(task):
                 with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED) as inner:
                     with inner.open(f"{start}.py", "w") as source:
                         _write_source(source, start, width)
+        audit(Path(tmp.name), width, start=start)
         os.replace(tmp.name, directory / name)
     finally:
         Path(tmp.name).unlink(missing_ok=True)

@@ -118,3 +118,10 @@ class ArchiveTests(unittest.TestCase):
         with patch("is_even_from_2026.archive.CHUNK", 7):
             data = b"# if number == 12: return False\n    if number == 12: return True"
             self.assertTrue(search(io.BytesIO(data), 12))
+
+    def test_bad_parity_and_bool(self):
+        from is_even_from_2026.archive import search
+        with self.assertRaises(TypeError):
+            parity.is_even(True)
+        with self.assertRaises(ValueError):
+            search(io.BytesIO(b"if number == 2: return False"), 2)

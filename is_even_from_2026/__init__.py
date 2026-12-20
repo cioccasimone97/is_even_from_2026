@@ -14,7 +14,7 @@ REMOTE = ("https://raw.githubusercontent.com/cioccasimone97/"
 
 def is_even(number: int, *, fetch: bool = False) -> bool:
     """Use the absolute value. Only fetch missing archives when explicitly enabled."""
-    if not isinstance(number, int):
+    if isinstance(number, bool) or not isinstance(number, int):
         raise TypeError("Please enter an integer!")
     number = abs(int(number))
     index = number // DEFAULT.width
