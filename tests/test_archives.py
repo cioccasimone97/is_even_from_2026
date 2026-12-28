@@ -133,9 +133,9 @@ class ArchiveTests(unittest.TestCase):
             self.assertEqual(parity.is_even_many([5, -2, 0, 5, 4]), [False, True, True, False, True])
             self.assertEqual(parity.is_even_many([]), [])
 
-    def test_v2_boundary_and_tail(self):
+    def test_v3_boundary_and_tail(self):
         layout = Layout(self.base, 10003, 2)
-        generator.write_module((0, layout.width, self.base / "0", 2))
+        generator.write_module((0, layout.width, self.base / "0"))
         audit(layout.canonical(0), layout.width)
         with patch.object(parity, "DEFAULT", layout):
             self.assertTrue(parity.is_even(10000))
@@ -185,11 +185,27 @@ class ArchiveTests(unittest.TestCase):
                 self.assertTrue(parity.is_even(0, fetch=True))
                 self.assertEqual(get.call_count, 2)
 
-    def test_profiles(self):
-        from is_even_from_2026.writer import PROFILES
+    def test_v3_only(self):
+        from convert_v3 import is_v3
+        from is_even_from_2026.archive import lookup_many
+        generator.write_module((0, 10001, self.base))
+        path = self.base / "0.zip"
+        self.assertTrue(is_v3(path))
+        with path.open("rb") as stream:
+            self.assertEqual(lookup_many(stream, 0, [9999, 10000]),
+                             {9999: False, 10000: True})
+
+    def test_preview_never_converts(self):
+        import convert_v3
+        inventory = Inventory(Layout(self.base), {0: "0"})
+        with patch("sys.argv", ["convert_v3.py"]), patch.object(
+            Inventory, "scan", return_value=inventory
+        ), patch.object(convert_v3, "convert") as convert, patch("convert_v3.check_checkout"):
+            convert_v3.main()
+            convert.assert_not_called()
+
+    def test_reject_legacy_options(self):
         for version in (1, 2):
-            for profile in PROFILES:
-                with self.subTest(version=version, profile=profile):
-                    directory = self.base / str(version) / profile
-                    generator.write_module((0, 8, directory, version, profile))
-                    audit(directory / "0.zip", 8)
+            with self.assertRaises(ValueError):
+                generator.write_module((0, 8, self.base, version))
+        self.assertFalse((self.base / "0.zip").exists())

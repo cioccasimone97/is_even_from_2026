@@ -1,4 +1,4 @@
-"""Generate archives manually from a full checkout."""
+"""Generate V3 archives manually from a full checkout."""
 import argparse
 import logging
 import json
@@ -10,7 +10,7 @@ import subprocess
 from is_even_from_2026.config_generator import files_to_generate
 from is_even_from_2026.inventory import Inventory, check_checkout
 from is_even_from_2026.layout import DEFAULT, Layout
-from is_even_from_2026.writer import generate, write_module, PROFILES
+from is_even_from_2026.writer import generate, write_module
 
 ROOT = DEFAULT.root.parent.parent
 
@@ -33,7 +33,7 @@ def publish(starts):
 
 
 def generate_progressive_modules(do_commit=False, *, count=files_to_generate,
-                                 workers=None, gaps_only=False, dry_run=False, indexed=False, version=1, profile="default"):
+                                 workers=None, gaps_only=False, dry_run=False, indexed=False):
     check_checkout()
     if count < 0:
         raise ValueError("Count must be nonnegative")
@@ -53,7 +53,7 @@ def generate_progressive_modules(do_commit=False, *, count=files_to_generate,
 
         if workers is None:
             workers = default_workers()
-        results = generate(((*task, version, profile) for task in tasks), workers)
+        results = generate(tasks, workers)
         try:
             from tqdm import tqdm
         except ImportError:
@@ -80,8 +80,6 @@ def default_workers():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", choices=PROFILES, default="default")
-    parser.add_argument("--format", type=int, choices=(1, 2), default=1)
     parser.add_argument("--indexed", action="store_true")
     parser.add_argument("--count", type=int, default=files_to_generate)
     parser.add_argument("--workers", type=int)
@@ -102,7 +100,7 @@ def main():
                     part.unlink()
         return
     generate_progressive_modules(args.commit, count=args.count, workers=args.workers,
-                                 gaps_only=args.gaps_only, dry_run=args.dry_run, indexed=args.indexed, version=args.format, profile=args.profile)
+                                 gaps_only=args.gaps_only, dry_run=args.dry_run, indexed=args.indexed)
 
 
 if __name__ == "__main__":

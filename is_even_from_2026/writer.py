@@ -8,15 +8,6 @@ from pathlib import Path
 from .archive import HEADER, audit, V2, BLOCK
 
 
-PROFILES = {
-    "default": (zipfile.ZIP_DEFLATED, 6, zipfile.ZIP_DEFLATED),
-    "fast": (zipfile.ZIP_DEFLATED, 1, zipfile.ZIP_DEFLATED),
-    "dense": (zipfile.ZIP_DEFLATED, 9, zipfile.ZIP_DEFLATED),
-    "stored-outer": (zipfile.ZIP_DEFLATED, 6, zipfile.ZIP_STORED),
-    "lzma": (zipfile.ZIP_LZMA, None, zipfile.ZIP_DEFLATED),
-}
-
-
 def _write_source(source, start, width):
     source.write(HEADER)
     end = start + width
@@ -30,12 +21,7 @@ def _write_source(source, start, width):
 
 def write_module(task):
     """Stream both compression layers and publish only a completed archive."""
-    start, width, directory, *options = task
-    version = options[0] if options else 1
-    profile = options[1] if len(options) > 1 else "default"
-    codec, level, outer_codec = PROFILES[profile]
-    if version not in (1, 2):
-        raise ValueError("Unsupported archive format")
+    start, width, directory = task
     directory.mkdir(parents=True, exist_ok=True)
     name = f"{start}.zip"
     target = directory / name
@@ -43,16 +29,13 @@ def write_module(task):
         raise FileExistsError(target)
     tmp = tempfile.NamedTemporaryFile(dir=directory, prefix="parity-", suffix=".part", delete=False)
     try:
-        with tmp, zipfile.ZipFile(tmp, "w", outer_codec, compresslevel=9) as outer:
+        with tmp, zipfile.ZipFile(tmp, "w", zipfile.ZIP_LZMA) as outer:
             with outer.open(name, "w") as stream:
-                with zipfile.ZipFile(stream, "w", codec, compresslevel=level) as inner:
-                    stride = width
-                    if version == 2:
-                        inner.comment = V2
-                        stride = BLOCK
-                    for first in range(start, start + width, stride):
+                with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as inner:
+                    inner.comment = V2  # Preserve the segmented layout marker for existing readers.
+                    for first in range(start, start + width, BLOCK):
                         with inner.open(f"{first}.py", "w") as source:
-                            _write_source(source, first, min(stride, start + width - first))
+                            _write_source(source, first, min(BLOCK, start + width - first))
         audit(Path(tmp.name), width, start=start)
         os.replace(tmp.name, directory / name)
     finally:
