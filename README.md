@@ -4,7 +4,7 @@ One question. Two ZIP files. Up to a million `if` statements.
 
 `is_even_from_2026` is a Python experiment in taking a perfectly good one-liner and giving it a storage problem. For everyday code, use `number % 2 == 0`. For the scenic route, read on.
 
-**Python 3.8+** · [MIT license](LICENSE) · [Quick start](#quick-start) · [Inventory](#archive-inventory) · [Maintenance](#manual-maintenance) · [Tests](#tests-and-benchmarks)
+**Python 3.8+** · [MIT license](LICENSE) · [Quick start](#quick-start) · [Inventory](#archive-inventory) · [Maintenance](#manual-maintenance) · [V3 migration](#manual-v3-migration) · [Tests](#tests-and-benchmarks)
 
 ## Quick start
 
@@ -49,10 +49,10 @@ Take `is_even(-1_234_567)` in a full checkout.
 
 1. The reader takes the absolute value and selects the block starting at `1_000_000`.
 2. It looks for `is_even_from_2026/number_modules/0/1000000.zip`. If the standard path is missing, it checks [locations.json](is_even_from_2026/locations.json) for a historical folder.
-3. It opens the inner `1000000.zip` and reads `1000000.py` as text. No generated Python is imported or executed.
+3. It opens the inner `1000000.zip`. For V3 it reads `1230000.py` as text. Older single-module archives use `1000000.py`. No generated Python is imported or executed.
 4. It scans until it finds `if number == 1234567: return False` and returns `False`.
 
-Each block covers 1,000,000 integers. Each standard folder holds up to 50,000 blocks. Finding the path is cheap. Scanning the lines takes longer for numbers near the end of a block.
+Each block covers 1,000,000 integers. Each standard folder holds up to 50,000 blocks. V3 limits the scan to 10,000 entries per lookup.
 
 ### API and errors
 
@@ -73,9 +73,9 @@ A missing block leaves the answer unknown. The reader raises an exception instea
 ## Archive inventory
 
 <!-- stats -->
-**456,000 archives** · 456,000,000,000 indexed nonnegative integers
+**536,078 archives** · 536,078,000,000 indexed nonnegative integers
 
-First missing integer: 102,050,000,000 · Missing blocks below maximum: 78
+First missing integer: 536,078,000,000 · Missing blocks below maximum: 0
 
 Alternate locations: 546 · Duplicate paths: 0
 
@@ -86,7 +86,14 @@ The inventory counts distinct block starts. Gaps mean the indexed total does not
 
 ## Manual maintenance
 
-**Use a full checkout for this section.** Generation and inventory scan the files on disk. A partial copy can make existing archives look missing. Both scripts reject Git sparse checkouts. All maintenance is manual.
+**Use a full checkout for this section.** Generation and inventory scan the files on disk. A partial copy can make existing archives look missing. All maintenance is manual.
+
+### V3 archive format
+
+Generation and repair always write V3. Run `python generator.py --count 1`
+for one new block. V3 uses LZMA on the outer ZIP and DEFLATE on inner
+modules of up to 10,000 entries. Python needs LZMA support. Existing
+archives remain readable until you choose to migrate them.
 
 ### Preview and repair gaps
 
@@ -110,7 +117,7 @@ To fill the earliest gap or extend coverage by one block if there are no gaps, r
 | `--dry-run` | Print planned paths without writing, committing or pushing |
 | `--gaps-only` | Stop at the highest existing block |
 | `--count N` | Generate at most N archives. The default of 2,000 can produce two billion entries |
-| `--workers N` | Set the worker count. The default is the CPU count capped at eight |
+| `--workers N` | Set the worker count. The default caps workers at eight and may reduce the count based on available CPUs and memory |
 | `--commit` | Stage and commit only the generated paths, then run `git push` |
 
 Review your current branch and unpushed commits before using `--commit`. A push can publish earlier commits too.
@@ -128,6 +135,47 @@ Offsets are zero-based positions in the sorted list of existing blocks. Each run
 
 Run `python maintenance.py --refresh` to audit the first eight archives and rewrite the inventory in this README and the alternate-folder map in `locations.json`. Combine it with `--offset` and `--limit` to choose another sample. Review the changes with `git diff` before committing.
 
+### Manual V3 migration
+
+**Preview only**. Run this from the repository root to count selected files.
+The preview includes existing V3 archives and leaves all ZIPs unchanged.
+
+```bash
+python convert_v3.py --offset 0 --limit 10
+```
+
+**In-place replacement**. Keep a backup before using `--apply`. The first
+command below migrates a sample. Run the second separately if you want to
+process the entire inventory, including files in alternate folders.
+
+```bash
+python convert_v3.py --apply --offset 0 --limit 10 --workers 2
+python convert_v3.py --apply --workers 4
+```
+
+| Option | Effect |
+| --- | --- |
+| `--apply` | Enable replacement. Omit it for a count only. |
+| `--offset N` | Start at zero-based position N in the sorted list of nonempty blocks. |
+| `--limit N` | Select up to N blocks before skipping V3 files. Omit for all remaining blocks. |
+| `--workers N` | Use N processes. Defaults to the CPU count capped at four. Use 1 for sequential processing. |
+
+Each worker validates the source, generates and verifies a temporary V3
+archive, then atomically replaces the original. Duplicate block paths
+stop the run before replacement. The converter never commits or pushes.
+
+- **Progress** shows converted, skipped and failed counts, estimated time
+  remaining and net ZIP size savings in decimal MB for this run. The ETA
+  appears after the first conversion. Redirect stderr with
+  `2> migration.log` to capture periodic updates and error paths.
+- **Resume** by repeating the command after Ctrl+C. Active workers may
+  finish before exit. The converter recognizes V3 by layout and compression
+  and skips those files without a full audit.
+- **Failures** are reported per archive. Other blocks continue, and the
+  command exits with status 1 if any failed. Inspect the reported paths,
+  repair damaged sources and rerun. Use `python maintenance.py --check-all`
+  for a separate, read-only integrity check of all indexed archives.
+
 ## Tests and benchmarks
 
 Run the test suite from the repository root. It uses small temporary ZIPs and mocks network requests.
@@ -144,9 +192,30 @@ python prova.py 0 500000 999999
 
 For a sparse checkout, use `python prova.py --fetch 0 500000 999999`. Those timings include network transfers. The benchmark checks each result against ordinary Python arithmetic and exits with a nonzero status on failure.
 
-## Manual CLI and benchmarks
+### V3 benchmark results
 
-Run these examples from the checkout. Only `check` is available in a standalone package installation. The repair command fills gaps only. Preview the operation before removing `--dry-run`.
+Run `python benchmark_v3.py` to measure V3 on the ranges below.
+V1 and V2 rows are historical measurements. Each row
+uses a fresh temporary million-number archive, one timed build including
+full verification, and median lookup times over nine in-memory reads
+per position, including decompression. Build times exclude migration
+and verification of the original file.
+
+| First number | Version | ZIP bytes | Build + verify (s) | First (ms) | Middle (ms) | Last (ms) |
+|---:|:---|---:|---:|---:|---:|---:|
+| 0 | V1 | 47,282 | 3.164 | 5.08 | 71.05 | 128.02 |
+| 0 | V2 | 60,698 | 3.305 | 4.45 | 4.52 | 4.72 |
+| 0 | V3 | 17,049 | 3.258 | 5.49 | 5.69 | 6.09 |
+| 1,000,000,000 | V1 | 49,670 | 3.115 | 4.89 | 47.18 | 73.54 |
+| 1,000,000,000 | V2 | 60,302 | 3.183 | 4.57 | 4.84 | 5.06 |
+| 1,000,000,000 | V3 | 14,463 | 3.363 | 6.08 | 6.48 | 5.91 |
+| 500,000,000,000 | V1 | 52,697 | 3.585 | 5.63 | 62.82 | 78.78 |
+| 500,000,000,000 | V2 | 59,950 | 3.397 | 4.84 | 4.94 | 5.20 |
+| 500,000,000,000 | V3 | 15,328 | 3.406 | 5.51 | 5.62 | 5.98 |
+
+### CLI examples
+
+Run these examples from the checkout. Maintenance commands require the project checkout. The repair command fills gaps only. Preview the operation before removing `--dry-run`.
 
 ```bash
 python -m is_even_from_2026 check -13 2 42 --fetch
@@ -157,12 +226,11 @@ python -m is_even_from_2026 audit --limit 16 --workers 2
 python -m is_even_from_2026 benchmark 0 999999 --repeat 20 --memory
 python -m is_even_from_2026 benchmark 0 999999 --repeat 20 --cold
 python -m is_even_from_2026 benchmark --workers 1 2 4 --count 4 --width 100000
-python -m is_even_from_2026 benchmark --compare --width 100000
+python benchmark_v3.py
 ```
 
 - Repeated queries are warmed up unless `--cold` clears the application cache. OS caching is unaffected. Memory reporting covers traced Python allocations in the parent process only.
-- Generation benchmarks create temporary archives and time verification too. Comparison runs measure V1 and V2 with `default`, `fast`, `dense`, `stored-outer` and `lzma` compression profiles. Choose a width above 10,000 to exercise multiple V2 members.
-- Generation defaults to V1. Use `--format 2 --profile fast` to opt into 10,000-line modules for new archives. Both readers use the same outer ZIP layout. The outer layer still needs decompression. No historical archive is migrated automatically.
+- Generation benchmarks create temporary archives and time verification too. Choose a width above 10,000 to exercise multiple V3 members. No historical archive is migrated automatically.
 - Generation locks the checkout and audits new archives before publishing them. `--clean-parts` removes abandoned `parity-*.part` files only. Add `--verbose` to generation or sample audits for JSON log events.
 - `generate --indexed` uses a local SQLite index keyed by directory timestamps. Omit the option after editing files in place. A dry run always scans the disk. Remove the ignored `.inventory.sqlite` in the archive root while idle to rebuild it on the next indexed run.
 - `audit --check-all` reads every indexed ZIP and reports damaged files without rewriting them. This can take a very long time across hundreds of billions of entries. Use a small sample first. An ordinary inventory counts nonempty files without validating their contents.
@@ -178,6 +246,8 @@ python -m is_even_from_2026 benchmark --compare --width 100000
 | [writer.py](is_even_from_2026/writer.py) | Bounded parallel generation and atomic writes |
 | [config_generator.py](is_even_from_2026/config_generator.py) | Archive format constants and default batch size |
 | [generator.py](generator.py) · [maintenance.py](maintenance.py) · [prova.py](prova.py) | Manual commands |
-| [test_archives.py](tests/test_archives.py) | Regression tests |
+| [convert_v3.py](convert_v3.py) | Manual V3 migration and progress reporting |
+| [benchmark_v3.py](benchmark_v3.py) | Temporary V3 builds and lookup timings |
+| [test_archives.py](tests/test_archives.py) · [test_conversion.py](tests/test_conversion.py) | Archive and migration tests |
 
 Keep the block width and folder size compatible with existing archives. If you only want a smaller run, change `--count`.
