@@ -13,6 +13,7 @@ from is_even_from_2026.layout import DEFAULT, Layout
 from is_even_from_2026.writer import generate, write_module
 
 ROOT = DEFAULT.root.parent.parent
+COMMIT_BATCH_SIZE = 25_000
 
 
 def missing_modules(base, count, width, per_folder):
@@ -22,14 +23,17 @@ def missing_modules(base, count, width, per_folder):
 def publish(starts):
     """Limit both staging and commit to the files produced by this invocation."""
     paths = [DEFAULT.canonical(n // DEFAULT.width).relative_to(ROOT) for n in starts]
-    data = b"".join(p.as_posix().encode() + b"\0" for p in paths)
     options = ["--pathspec-from-file=-", "--pathspec-file-nul"]
-    subprocess.run(["git", "add", *options], cwd=ROOT, input=data, check=True)
-    subprocess.run(
-        ["git", "commit", "--only", "-m", f"Generate {len(paths)} parity archives", *options],
-        cwd=ROOT, input=data, check=True,
-    )
-    subprocess.run(["git", "push"], cwd=ROOT, check=True)
+    for offset in range(0, len(paths), COMMIT_BATCH_SIZE):
+        batch = paths[offset:offset + COMMIT_BATCH_SIZE]
+        data = b"".join(p.as_posix().encode() + b"\0" for p in batch)
+        subprocess.run(["git", "add", *options], cwd=ROOT, input=data, check=True)
+        subprocess.run(
+            ["git", "commit", "--only", "-m", f"Generate {len(batch)} parity archives", *options],
+            cwd=ROOT, input=data, check=True,
+        )
+    if paths:
+        subprocess.run(["git", "push"], cwd=ROOT, check=True)
 
 
 def generate_progressive_modules(do_commit=False, *, count=files_to_generate,
