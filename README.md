@@ -4,7 +4,7 @@ One question. Two ZIP files. Up to a million `if` statements.
 
 `is_even_from_2026` is a Python experiment in taking a perfectly good one-liner and giving it a storage problem. For everyday code, use `number % 2 == 0`. For the scenic route, read on.
 
-**Python 3.8+** · [MIT license](LICENSE) · [Quick start](#quick-start) · [Inventory](#archive-inventory) · [Maintenance](#manual-maintenance) · [V3 migration](#manual-v3-migration) · [Tests](#tests-and-benchmarks)
+**Python 3.8+** · [MIT license](LICENSE) · [Quick start](#quick-start) · [Inventory](#archive-inventory) · [Maintenance](#manual-maintenance) · [Tests](#tests-and-benchmarks)
 
 ## Quick start
 
@@ -92,8 +92,7 @@ The inventory counts distinct block starts. Gaps mean the indexed total does not
 
 Generation and repair always write V3. Run `python generator.py --count 1`
 for one new block. V3 uses LZMA on the outer ZIP and DEFLATE on inner
-modules of up to 10,000 entries. Python needs LZMA support. Existing
-archives remain readable until you choose to migrate them.
+modules of up to 10,000 entries. Python needs LZMA support. Older archives remain readable.
 
 ### Preview and repair gaps
 
@@ -135,47 +134,6 @@ Offsets are zero-based positions in the sorted list of existing blocks. Each run
 
 Run `python maintenance.py --refresh` to audit the first eight archives and rewrite the inventory in this README and the alternate-folder map in `locations.json`. Combine it with `--offset` and `--limit` to choose another sample. Review the changes with `git diff` before committing.
 
-### Manual V3 migration
-
-**Preview only**. Run this from the repository root to count selected files.
-The preview includes existing V3 archives and leaves all ZIPs unchanged.
-
-```bash
-python convert_v3.py --offset 0 --limit 10
-```
-
-**In-place replacement**. Keep a backup before using `--apply`. The first
-command below migrates a sample. Run the second separately if you want to
-process the entire inventory, including files in alternate folders.
-
-```bash
-python convert_v3.py --apply --offset 0 --limit 10 --workers 2
-python convert_v3.py --apply --workers 4
-```
-
-| Option | Effect |
-| --- | --- |
-| `--apply` | Enable replacement. Omit it for a count only. |
-| `--offset N` | Start at zero-based position N in the sorted list of nonempty blocks. |
-| `--limit N` | Select up to N blocks before skipping V3 files. Omit for all remaining blocks. |
-| `--workers N` | Use N processes. Defaults to the CPU count capped at four. Use 1 for sequential processing. |
-
-Each worker validates the source, generates and verifies a temporary V3
-archive, then atomically replaces the original. Duplicate block paths
-stop the run before replacement. The converter never commits or pushes.
-
-- **Progress** shows converted, skipped and failed counts, estimated time
-  remaining and net ZIP size savings in decimal MB for this run. The ETA
-  appears after the first conversion. Redirect stderr with
-  `2> migration.log` to capture periodic updates and error paths.
-- **Resume** by repeating the command after Ctrl+C. Active workers may
-  finish before exit. The converter recognizes V3 by layout and compression
-  and skips those files without a full audit.
-- **Failures** are reported per archive. Other blocks continue, and the
-  command exits with status 1 if any failed. Inspect the reported paths,
-  repair damaged sources and rerun. Use `python maintenance.py --check-all`
-  for a separate, read-only integrity check of all indexed archives.
-
 ## Tests and benchmarks
 
 Run the test suite from the repository root. It uses small temporary ZIPs and mocks network requests.
@@ -198,8 +156,7 @@ Run `python benchmark_v3.py` to measure V3 on the ranges below.
 V1 and V2 rows are historical measurements. Each row
 uses a fresh temporary million-number archive, one timed build including
 full verification, and median lookup times over nine in-memory reads
-per position, including decompression. Build times exclude migration
-and verification of the original file.
+per position, including decompression.
 
 | First number | Version | ZIP bytes | Build + verify (s) | First (ms) | Middle (ms) | Last (ms) |
 |---:|:---|---:|---:|---:|---:|---:|
@@ -230,7 +187,7 @@ python benchmark_v3.py
 ```
 
 - Repeated queries are warmed up unless `--cold` clears the application cache. OS caching is unaffected. Memory reporting covers traced Python allocations in the parent process only.
-- Generation benchmarks create temporary archives and time verification too. Choose a width above 10,000 to exercise multiple V3 members. No historical archive is migrated automatically.
+- Generation benchmarks create temporary archives and time verification too. Choose a width above 10,000 to exercise multiple V3 members.
 - Generation locks the checkout and audits new archives before publishing them. `--clean-parts` removes abandoned `parity-*.part` files only. Add `--verbose` to generation or sample audits for JSON log events.
 - `generate --indexed` uses a local SQLite index keyed by directory timestamps. Omit the option after editing files in place. A dry run always scans the disk. Remove the ignored `.inventory.sqlite` in the archive root while idle to rebuild it on the next indexed run.
 - `audit --check-all` reads every indexed ZIP and reports damaged files without rewriting them. This can take a very long time across hundreds of billions of entries. Use a small sample first. An ordinary inventory counts nonempty files without validating their contents.
@@ -246,8 +203,7 @@ python benchmark_v3.py
 | [writer.py](is_even_from_2026/writer.py) | Bounded parallel generation and atomic writes |
 | [config_generator.py](is_even_from_2026/config_generator.py) | Archive format constants and default batch size |
 | [generator.py](generator.py) · [maintenance.py](maintenance.py) · [prova.py](prova.py) | Manual commands |
-| [convert_v3.py](convert_v3.py) | Manual V3 migration and progress reporting |
 | [benchmark_v3.py](benchmark_v3.py) | Temporary V3 builds and lookup timings |
-| [test_archives.py](tests/test_archives.py) · [test_conversion.py](tests/test_conversion.py) | Archive and migration tests |
+| [test_archives.py](tests/test_archives.py) | Archive tests |
 
 Keep the block width and folder size compatible with existing archives. If you only want a smaller run, change `--count`.
