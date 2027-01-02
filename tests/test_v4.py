@@ -130,3 +130,54 @@ class MigrationTests(unittest.TestCase):
         self.assertTrue(c.new.path(0).exists())
         self.assertTrue(c.old.path(5).exists())
         self.assertEqual(self.scan().holes, 0)
+
+    def test_promote_and_extend(self):
+        from is_even_from_2026.finalize import finalize
+        from is_even_from_2026.writer import extend_tail
+        engine = ParityEngine(layout=self.layout)
+        migrate(self.scan(), self.backup, 2)
+        finalize(self.layout, self.backup)
+        self.assertFalse((self.layout.root / "v4").exists())
+        self.assertFalse(engine.is_even(129999))
+        self.assertTrue(ParityEngine(layout=self.layout).is_even(40000))
+        c = self.scan()
+        self.assertEqual((c.units, c.holes, c.partial), (13, 0, 3))
+        self.assertEqual(len(list(c.archives())), 3)
+        from maintenance import report
+        self.assertIn("First missing integer: 130,000", report(c, 0, 0))
+        self.assertEqual(next(c.tasks(1))[0], 100000)
+        self.assertEqual(list(c.tasks(1, True)), [])
+        extend_tail(c.new.path(2), 30000, 50000)
+        self.assertEqual(self.scan().units, 15)
+        self.assertTrue(engine.is_even(149998))
+        finalize(self.layout, self.backup)
+
+    def test_resume_directory_promotion(self):
+        from is_even_from_2026.finalize import finalize
+        migrate(self.scan(), self.backup, 1)
+        rename = Path.rename
+        def fail_second(p, dest):
+            if p == self.layout.root / "v4" / "1":
+                raise OSError("interrupted")
+            return rename(p, dest)
+        with patch.object(Path, "rename", fail_second), self.assertRaises(OSError):
+            finalize(self.layout, self.backup)
+        finalize(self.layout, self.backup)
+        self.assertEqual(self.scan().units, 13)
+        self.assertFalse((self.layout.root / "v4").exists())
+
+    def test_identical_existing_backup(self):
+        dest = self.backup / "0/0.zip"
+        dest.parent.mkdir(parents=True)
+        data = self.layout.canonical(0).read_bytes()
+        dest.write_bytes(data)
+        migrate(self.scan(), self.backup, 1, 1)
+        self.assertEqual(dest.read_bytes(), data)
+        self.assertEqual(len(list(self.backup.rglob("0.zip"))), 2)
+
+    def test_fast_audit_rejects_modified_literal(self):
+        from is_even_from_2026.archive import _audit_lines, _template
+        data = _template().replace(b"@", b"123")
+        _audit_lines(io.BytesIO(data), "test", 1230000, 10000)
+        with self.assertRaises(ValueError):
+            _audit_lines(io.BytesIO(data.replace(b"True", b"Fals", 1)), "test", 1230000, 10000)

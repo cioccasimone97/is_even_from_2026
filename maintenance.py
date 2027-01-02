@@ -16,7 +16,9 @@ README = Path(__file__).with_name("README.md")
 
 
 def report(inventory, offset, checked):
-    first, _, _ = next(inventory.tasks(1))
+    first = (inventory.last + 1) * inventory.old.layout.width
+    if inventory.holes:
+        first, _, _ = next(inventory.tasks(1, gaps_only=True))
     v3, v4 = inventory.old, inventory.new
     lines = [
         f"**{len(v3.folders):,} legacy and {len(v4.folders):,} V4 archives**",

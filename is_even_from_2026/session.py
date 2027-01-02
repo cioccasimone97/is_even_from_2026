@@ -42,12 +42,12 @@ def plan(catalog, count, gaps_only, checkpoint, dry_run):
     return tasks
 
 
-def repair(path, width, backup):
+def repair(path, width, backup, *, v4=False):
     """Keep the original until the replacement has passed a full audit."""
     if backup.exists() or path.is_symlink():
         raise FileExistsError(backup)
     with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
-        write_module((int(path.stem), width, Path(tmp)))
+        write_module((int(path.stem), width, Path(tmp)), v4=v4)
         backup.parent.mkdir(parents=True, exist_ok=True)
         with backup.open("xb") as out, path.open("rb") as src:
             shutil.copyfileobj(src, out)
@@ -67,6 +67,6 @@ def verify_next(catalog, state):
         audit(path, width)
     except (ValueError, zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError):
         backup = state / "damaged" / path.relative_to(catalog.old.layout.root)
-        repair(path, width, backup)
+        repair(path, width, backup, v4=path.parent.parent == catalog.new.layout.root)
         print(f"Repaired {path}. Original retained in {backup}")
     save(cursor, int(path.stem) + width)

@@ -50,7 +50,8 @@ so folder boundaries stay at 50 billion integers. The LZMA outer ZIP wraps a
 DEFLATE ZIP containing 500 Python text segments of 10,000 conditions each.
 The inner ZIP comment is `parity-v4`. Generated code is never executed.
 
-For `is_even(-1_234_567)`, the reader checks `number_modules/v4/0/0.zip` first,
+After promotion the reader uses `number_modules/0/0.zip` for `is_even(-1_234_567)`.
+During migration it checks `number_modules/v4/0/0.zip` first,
 then the V3 path `number_modules/0/1000000.zip` and historical folder map.
 It reads `1230000.py` for segmented files. Single-module ZIPs remain readable.
 With fetching enabled, a remote legacy 404 triggers a V4 request.
@@ -108,24 +109,31 @@ python generator.py --migrate --threads 4 --count 2
 python generator.py --migrate --threads 4
 ```
 
-Only `--migrate` starts conversion. Each thread handles one aligned group of five
-segmented legacy ZIPs, preserving the original conditions. The writer audits every
-line before atomically publishing the new ZIP in `number_modules/v4/<folder>/`.
-The original files then move to `.parity/v3-backup/<original-folder>/` outside
-the package. Keep enough free space for the entire new collection alongside
-the backups. Backups are ignored by Git and remain until you manage them yourself.
-Git will show removed legacy paths and new V4 files. Migration never commits or pushes.
+Only `--migrate` starts conversion. Both `--workers 12` and the older
+`--threads 12` select 12 independent Python worker processes. Each handles
+one aligned group of five segmented legacy ZIPs. The parent reports ZIPs per
+hour and remaining time based on completed groups. Canonical segments are
+verified byte for byte against all expected lines. Other formatting falls back
+to the original line parser. Publication is atomic.
 
-Use Ctrl+C to stop scheduling work. Active threads may finish their groups.
-Rerun the same command to skip completed groups and finish interrupted backups.
-`--count` limits groups per invocation. Conflicts, malformed sources and existing
-backup destinations stop the run. Review the error before restarting. Avoid
-other file operations or Git switches while a writer holds the checkout lock.
+During conversion the new files live in `number_modules/v4/<folder>/`.
+Original files move to `.parity/v3-backup/<original-folder>/`. Existing identical
+backups are retained and the extra copy goes under `repeated/`. Conflicting
+backups stop the run. Keep enough free space for both collections. Migration
+never commits or pushes. Avoid other file operations or Git switches while running.
 
-An incomplete group remains readable in its original format. In this snapshot,
-157,615 full groups are eligible and three legacy files remain at the end.
-Normal generation fills missing one-million blocks inside partial groups first.
-The next manual migration can combine the completed group. Fresh groups use V4.
+Ctrl+C stops scheduling and lets active workers finish. Rerun the same command
+to resume. `--count` limits full groups per invocation. When no full group
+remains, migration checks for gaps and converts any contiguous tail into one
+partial V4 file. The next normal generation extends that file before starting
+new groups. In this snapshot the final partial ZIP covers three million numbers.
+
+Finalization automatically promotes numbered folders to `number_modules/<folder>/`
+and removes the empty staging directory. Keep `number_modules/layout-v4.json`
+with the ZIPs, including in Git. If promotion is interrupted, rerun
+`python generator.py --migrate` to finish using the pending journal.
+A dry run never changes files or promotes folders.
+
 See [benchmark results](BENCHMARKS_V4.md) for the trade-offs.
 
 ### Generation
@@ -140,7 +148,7 @@ existing archive per run on a rotating basis. A failed data check triggers
 verified replacement with the damaged original retained in `.parity/damaged/`.
 Each newly written ZIP receives a full audit. Repeat an interrupted generation
 with the same count and gap mode to resume its original range. The default
-batch is 400 files. Migration uses threads and generation uses processes.
+batch is 400 files. Both migration and generation use worker processes.
 
 ### Preview and repair gaps
 

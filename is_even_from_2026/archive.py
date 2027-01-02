@@ -1,5 +1,6 @@
 """Read the nested ZIP inside a ZIP without importing Python code."""
 import io
+from functools import lru_cache
 from .errors import ArchiveError, MissingEntryError
 import zipfile
 from contextlib import contextmanager
@@ -115,6 +116,27 @@ def audit(path, width, *, start=None):
 
 
 def _audit_lines(lines, path, start, width):
+    if width == BLOCK and start >= BLOCK and start % BLOCK == 0:
+        expected = _template().replace(b"@", str(start // BLOCK).encode("ascii"))
+        data = lines.read(len(expected) + 1)
+        if data == expected:
+            return
+        # Older archives can differ in whitespace. Preserve strict semantic checks.
+        _audit_individual(io.BytesIO(data + lines.read()), path, start, width)
+        return
+    _audit_individual(lines, path, start, width)
+
+
+@lru_cache(maxsize=1)
+def _template():
+    # An aligned block shares its decimal prefix. BLOCK is even and equals 10**4.
+    return HEADER + b"".join(
+        b"    if number == @%04d: return %s\n" % (i, b"False" if i & 1 else b"True")
+        for i in range(BLOCK)
+    )
+
+
+def _audit_individual(lines, path, start, width):
     if _line(lines) != HEADER.strip():
         raise ArchiveError(f"Unexpected header in {path}")
     for n in range(start, start + width):

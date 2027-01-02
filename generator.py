@@ -12,7 +12,8 @@ from is_even_from_2026.catalog import Catalog
 from is_even_from_2026.migration import migrate
 from is_even_from_2026.config_generator import files_to_generate
 from is_even_from_2026.inventory import Inventory, check_checkout
-from is_even_from_2026.layout import DEFAULT, Layout
+from is_even_from_2026.layout import DEFAULT, Layout, PENDING
+from is_even_from_2026.finalize import finalize
 from is_even_from_2026.writer import generate, write_module
 
 ROOT = DEFAULT.root.parent.parent
@@ -64,6 +65,15 @@ def generate_progressive_modules(do_commit=False, *, count=files_to_generate,
         catalog.align()
         verify_next(catalog, state)
         paths = {start: folder / f"{start}.zip" for start, _, folder in tasks}
+        extended = []
+        if catalog.partial:
+            start = (catalog.last // 5) * catalog.new.layout.width
+            if start in paths:
+                from is_even_from_2026.writer import extend_tail
+                extend_tail(paths[start], catalog.partial * catalog.old.layout.width,
+                            catalog.new.layout.width)
+                tasks = [task for task in tasks if task[0] != start]
+                extended.append(start)
         results = generate(tasks, default_workers() if workers is None else workers)
         try:
             from tqdm import tqdm
@@ -71,6 +81,7 @@ def generate_progressive_modules(do_commit=False, *, count=files_to_generate,
             starts = list(results)
         else:
             starts = list(tqdm(results, total=len(tasks), unit="archive"))
+        starts.extend(extended)
         logging.info(json.dumps({"event": "generated", "count": len(starts)}))
         update_metadata()
         checkpoint.unlink(missing_ok=True)
@@ -102,8 +113,8 @@ def main():
     parser.add_argument("--indexed", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--count", type=int, help="Limit output groups or generated files")
     parser.add_argument("--migrate", action="store_true",
-                        help="Merge complete V3 groups with worker threads and back up originals")
-    parser.add_argument("--workers", "--threads", type=int, help="Threads for migration, processes for generation")
+                        help="Merge V3 groups using worker processes and promote completed folders")
+    parser.add_argument("--workers", "--threads", type=int, help="Worker processes (--threads is a compatibility alias)")
     parser.add_argument("--gaps-only", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--commit", action="store_true", help="Commit and push generated files")
@@ -119,12 +130,22 @@ def main():
             parser.error("--migrate cannot publish, fill gaps or clean temporary files")
         check_checkout()
         with nullcontext() if args.dry_run else exclusive(ROOT):
+            backup = ROOT / ".parity" / "v3-backup"
+            pending = DEFAULT.root / PENDING
+            if pending.exists():
+                if args.dry_run or args.count == 0:
+                    print("Finalization pending.")
+                    return
+                finalize(DEFAULT, backup)
+                update_metadata()
+                return
             catalog = Catalog.scan(indexed=not args.dry_run)
             try:
-                migrate(catalog, ROOT / ".parity" / "v3-backup",
-                        args.workers or default_workers(), args.count, args.dry_run)
-            finally:
+                migrate(catalog, backup, args.workers or default_workers(), args.count, args.dry_run)
                 if not args.dry_run and args.count != 0:
+                    finalize(DEFAULT, backup)
+            finally:
+                if not args.dry_run and args.count != 0 and not pending.exists():
                     update_metadata()
         return
     if args.count is None:

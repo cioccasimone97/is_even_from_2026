@@ -6,7 +6,8 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from is_even_from_2026.archive import audit
-from is_even_from_2026.layout import DEFAULT, V4_LAYOUT
+from is_even_from_2026.layout import DEFAULT, V4_LAYOUT, FINAL, PENDING
+from is_even_from_2026.catalog import Catalog
 from is_even_from_2026.locking import exclusive
 from is_even_from_2026.writer import write_module
 
@@ -18,17 +19,23 @@ def main():
     args = parser.parse_args()
     starts = list(dict.fromkeys(args.starts))
     with exclusive(DEFAULT.root.parent.parent) if args.apply else nullcontext():
+        if (DEFAULT.root / PENDING).exists():
+            parser.error("Finish the pending migration before repair")
+        flat = (DEFAULT.root / FINAL).is_file()
+        catalog = Catalog.scan(indexed=False) if flat else None
         for start in starts:
             if start < 0 or start % DEFAULT.width:
                 parser.error(f"Invalid archive start: {start}")
             matches = list(DEFAULT.root.glob(f"*/{start}.zip"))
             modern = V4_LAYOUT.canonical(start // V4_LAYOUT.width)
-            if start % V4_LAYOUT.width == 0 and modern.exists():
+            if not flat and start % V4_LAYOUT.width == 0 and modern.exists():
                 matches.append(modern)
             if len(matches) != 1:
                 parser.error(f"Expected one archive for {start}, found {len(matches)}")
             path = matches[0]
             width = V4_LAYOUT.width if path == modern else DEFAULT.width
+            if flat and catalog.partial and start == catalog.last // 5 * V4_LAYOUT.width:
+                width = catalog.partial * DEFAULT.width
             try:
                 audit(path, width)
             except Exception as exc:
@@ -39,7 +46,7 @@ def main():
             if not args.apply:
                 continue
             with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
-                write_module((start, width, Path(tmp)))
+                write_module((start, width, Path(tmp)), v4=flat)
                 replacement = Path(tmp) / path.name
                 audit(replacement, width)
                 os.replace(replacement, path)

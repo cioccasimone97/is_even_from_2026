@@ -60,7 +60,10 @@ def balanced(legacy=DEFAULT):
     """Keep the original folder boundaries with five times the archive width."""
     if legacy.per_folder % 5:
         raise ValueError("Expected a folder size divisible by five")
-    return Layout(legacy.root / "v4", legacy.width * 5, legacy.per_folder // 5)
+    root = legacy.root if (legacy.root / FINAL).is_file() else legacy.root / "v4"
+    return Layout(root, legacy.width * 5, legacy.per_folder // 5)
 
 
+FINAL = "layout-v4.json"
+PENDING = "layout-v4.pending"
 V4_LAYOUT = balanced()

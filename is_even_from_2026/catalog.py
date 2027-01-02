@@ -1,18 +1,39 @@
 """Mixed inventory. Indices always refer to legacy million-number units."""
+import json
 from dataclasses import dataclass
 
-from .archive import audit
+from .archive import audit, inner_zip, BLOCK, V4
 from .inventory import Inventory
-from .layout import DEFAULT, balanced
+from .layout import DEFAULT, balanced, FINAL, PENDING
 
 
 @dataclass
 class Catalog:
     old: Inventory
     new: Inventory
+    partial: int = 0
 
     @classmethod
     def scan(cls, layout=DEFAULT, indexed=True):
+        if (layout.root / PENDING).exists():
+            raise RuntimeError("Resume interrupted finalization with generator.py --migrate")
+        if (layout.root / FINAL).is_file():
+            new = Inventory.scan(balanced(layout), indexed=indexed)
+            state = json.loads((layout.root / FINAL).read_text())
+            partial = 0
+            index = state["groups"]
+            if state["tail"] and index in new.folders:
+                path = new.path(index)
+                with path.open("rb") as stream, inner_zip(stream, int(path.stem)) as inner:
+                    size = len(inner.infolist()) * BLOCK
+                    if inner.comment != V4 or size not in (
+                            len(state["tail"]) * layout.width, new.layout.width):
+                        raise ValueError(f"Unexpected V4 tail: {path}")
+                    if size < new.layout.width:
+                        if index != max(new.folders):
+                            raise ValueError("Incomplete interior V4 archive")
+                        partial = size // layout.width
+            return cls(Inventory(layout), new, partial)
         return cls(Inventory.scan(layout, indexed=indexed),
                    Inventory.scan(balanced(layout), indexed=indexed))
 
@@ -25,11 +46,11 @@ class Catalog:
     @property
     def last(self):
         return max(max(self.old.folders, default=-1),
-                   5 * max(self.new.folders, default=-1) + 4)
+                   5 * max(self.new.folders, default=-1) + (self.partial or 5) - 1)
 
     @property
     def units(self):
-        return 5 * len(self.new.folders) + sum(
+        return 5 * len(self.new.folders) - (5 - (self.partial or 5)) + sum(
             i // 5 not in self.new.folders for i in self.old.folders)
 
     @property
@@ -37,9 +58,13 @@ class Catalog:
         return self.last + 1 - self.units
 
     def archives(self):
-        for group in range(self.last // 5 + 1):
+        last_group = self.last // 5
+        for group in range(last_group + 1):
             if group in self.new.folders:
-                yield self.new.path(group), self.new.layout.width
+                width = self.new.layout.width
+                if self.partial and group == last_group:
+                    width = self.partial * self.old.layout.width
+                yield self.new.path(group), width
             else:
                 for i in range(group * 5, group * 5 + 5):
                     if i in self.old.folders:
@@ -50,6 +75,10 @@ class Catalog:
         group = 0
         last = self.last
         while count and (not gaps_only or group * 5 <= last):
+            if self.partial and group == last // 5 and not gaps_only:
+                layout = self.new.layout
+                yield group * layout.width, layout.width, layout.canonical(group).parent
+                count -= 1
             if group not in self.new.folders:
                 indices = range(group * 5, group * 5 + 5)
                 missing = [i for i in indices if i not in self.old.folders]
@@ -66,12 +95,16 @@ class Catalog:
                         count -= 1
             group += 1
 
-    def migrations(self):
+    def groups(self):
         for group in range(self.last // 5 + 1):
             present = [i for i in range(group * 5, group * 5 + 5)
                        if i in self.old.folders]
             if len(present) == 5 or (present and group in self.new.folders):
-                yield group, [self.old.path(i) for i in present]
+                yield group, present
+
+    def migrations(self):
+        for group, present in self.groups():
+            yield group, [self.old.path(i) for i in present]
 
     def moves(self):
         for inventory in (self.old, self.new):

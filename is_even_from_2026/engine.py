@@ -10,7 +10,7 @@ from urllib.request import urlopen
 
 from .archive import MAX_OUTER, inner_zip, lookup, lookup_many
 from .cache import Cache
-from .layout import DEFAULT, balanced
+from .layout import DEFAULT, balanced, FINAL, PENDING
 
 REMOTE = ("https://raw.githubusercontent.com/cioccasimone97/"
           "is_even_from_2026/main/is_even_from_2026/number_modules")
@@ -78,7 +78,14 @@ class ParityEngine:
     def _source(self, n):
         index = n // self.layout.width
         modern = self.v4.canonical(index // 5) if self.v4 else None
-        path = modern if modern and modern.is_file() else self.layout.resolve(index)
+        flat = self.layout.canonical(index - index % 5) if modern else None
+        if modern and modern.is_file():
+            path = modern
+        elif flat and ((self.layout.root / FINAL).exists() or
+                       ((self.layout.root / PENDING).exists() and flat.is_file())):
+            path = flat
+        else:
+            path = self.layout.resolve(index)
         try:
             stat = path.stat()
         except FileNotFoundError:
@@ -87,14 +94,19 @@ class ParityEngine:
             epoch = int(time.monotonic() // 300)
 
             def remote():
-                try:
-                    return int(path.stem), self._download(path)
-                except HTTPError as exc:
-                    if exc.code != 404 or not modern:
-                        raise
-                    exc.close()
-                    return int(modern.stem), self.cache.cached(
-                        ("remote-v4", modern, epoch), lambda: self._download(modern))
+                candidates = list(dict.fromkeys(p for p in (path, modern, flat) if p))
+                for candidate in candidates:
+                    try:
+                        if candidate == path:
+                            data = self._download(candidate)
+                        else:
+                            data = self.cache.cached(("remote-v4", candidate, epoch),
+                                                     lambda: self._download(candidate))
+                        return int(candidate.stem), data
+                    except HTTPError as exc:
+                        if exc.code != 404 or candidate == candidates[-1]:
+                            raise
+                        exc.close()
             key = (path, epoch)
             return key, remote
 

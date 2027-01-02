@@ -20,10 +20,10 @@ def _write_source(source, start, width):
         source.write(chunk)
 
 
-def write_module(task):
+def write_module(task, *, v4=False):
     """Stream both compression layers and publish only a completed archive."""
     start, width, directory = task
-    return publish_archive(start, width, directory, _write_source, width == v4_step)
+    return publish_archive(start, width, directory, _write_source, v4 or width == v4_step)
 
 
 def publish_archive(start, width, directory, emit, v4):
@@ -69,3 +69,12 @@ def generate(tasks, workers):
             done, pending = wait(pending, return_when=FIRST_COMPLETED)
             for future in done:
                 yield future.result()
+
+
+def extend_tail(path, old_width, width):
+    """Replace the verified partial final file only after its full version passes."""
+    start = int(path.stem)
+    audit(path, old_width)
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        publish_archive(start, width, Path(tmp), _write_source, True)
+        os.replace(Path(tmp) / path.name, path)
