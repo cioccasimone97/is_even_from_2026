@@ -2,12 +2,69 @@
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from contextlib import ExitStack
 import signal
+import struct
+import zipfile
 from uuid import uuid4
 from time import monotonic
 from itertools import islice
 
 from .archive import BLOCK, SEGMENTED, V4, audit, inner_zip
 from .writer import publish_archive
+
+
+def _compressed_parts(sources):
+    """Join canonical ZIP32 records, adjusting only central-directory offsets.
+
+    Preserve the compressed payloads, CRCs and data descriptors. For any
+    nonstandard layout use the ordinary ZipFile reader and writer instead.
+    The published result still has to pass the complete archive audit.
+    """
+    parts = []
+    directory = bytearray()
+    base = count = 0
+    for source in sources:
+        raw = source.fp.getvalue()
+        end = len(raw) - 22 - len(source.comment)
+        if end < 0:
+            return None
+        signature, disk, first, n, total, size, offset, comment = struct.unpack_from(
+            "<4s4H2IH", raw, end)
+        if (signature != b"PK\x05\x06" or disk or first or n != total
+                or n != len(source.infolist()) or offset + size != end
+                or comment != len(source.comment)):
+            return None
+        cursor = offset
+        local = 0
+        for info in source.infolist():
+            name = info.filename.encode("ascii")
+            length = 46 + len(name)
+            record = bytearray(raw[cursor:cursor + length])
+            if (info.compress_type != zipfile.ZIP_DEFLATED or info.flag_bits != 8
+                    or info.extra or info.comment or len(record) != length
+                    or record[:4] != b"PK\x01\x02" or record[46:] != name
+                    or info.header_offset != local
+                    or struct.unpack_from("<I", record, 42)[0] != local
+                    or raw[local:local + 4] != b"PK\x03\x04"
+                    or raw[local + 30:local + 30 + len(name)] != name):
+                return None
+            struct.pack_into("<I", record, 42, base + local)
+            directory.extend(record)
+            cursor += length
+            local += 30 + len(name) + info.compress_size
+            descriptor = struct.pack("<4sIII", b"PK\x07\x08", info.CRC,
+                                     info.compress_size, info.file_size)
+            if raw[local:local + 16] != descriptor:
+                return None
+            local += 16
+        if cursor != end or local != offset:
+            return None
+        parts.append(memoryview(raw)[:offset])
+        base += offset
+        count += n
+    parts.append(directory)
+    parts.append(struct.pack("<4s4H2IH", b"PK\x05\x06", 0, 0, count, count,
+                             len(directory), base, len(V4)) + V4)
+    return parts
 
 
 def migrate_group(old, new, job, backup, tail_width=None):
@@ -53,7 +110,9 @@ def migrate_group(old, new, job, backup, tail_width=None):
         else:
             if len(paths) * old.width != width:
                 raise ValueError("Incomplete migration group")
-            publish_archive(start, width, target.parent, emit, True)
+            sources = list(dict.fromkeys(members.values()))
+            publish_archive(start, width, target.parent, emit, True,
+                            compressed=_compressed_parts(sources))
 
     for path, dest, stamp in saved:
         current = path.stat()

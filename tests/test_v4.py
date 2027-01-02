@@ -24,6 +24,42 @@ class MigrationTests(unittest.TestCase):
     def scan(self):
         return Catalog.scan(self.layout)
 
+    def test_compressed_copy_matches_recompression(self):
+        from is_even_from_2026.migration import _compressed_parts
+        catalog = self.scan()
+        def require_fast(sources):
+            parts = _compressed_parts(sources)
+            self.assertIsNotNone(parts)
+            return parts
+        with patch("is_even_from_2026.migration._compressed_parts", require_fast):
+            migrate(catalog, self.backup, 1, 1)
+        target = catalog.new.layout.canonical(0)
+        fast = target.read_bytes()
+        target.unlink()
+        for i in range(5):
+            p = self.layout.canonical(i)
+            (self.backup / "0" / p.name).rename(p)
+        with patch("is_even_from_2026.migration._compressed_parts", return_value=None):
+            migrate(self.scan(), self.backup, 1, 1)
+        self.assertEqual(fast, target.read_bytes())
+
+    def test_bad_compressed_payload_never_published(self):
+        import zipfile
+        import zlib
+        from is_even_from_2026.migration import _compressed_parts
+        def corrupt(sources):
+            parts = _compressed_parts(sources)
+            first = bytearray(parts[0])
+            first[100] ^= 0x80
+            parts[0] = first
+            return parts
+        with patch("is_even_from_2026.migration._compressed_parts", corrupt):
+            with self.assertRaises((ValueError, zipfile.BadZipFile, zlib.error)):
+                migrate(self.scan(), self.backup, 1, 1)
+        self.assertFalse(self.backup.exists())
+        self.assertFalse(self.scan().new.layout.canonical(0).exists())
+        self.assertEqual(len(self.scan().old.folders), 13)
+
     def test_threads_resume_and_tail(self):
         original = self.layout.canonical(0).read_bytes()
         migrate(self.scan(), self.backup, 2, dry_run=True)

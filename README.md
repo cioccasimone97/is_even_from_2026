@@ -87,7 +87,7 @@ A missing block leaves the answer unknown. The reader raises an exception instea
 ## Archive inventory
 
 <!-- stats -->
-**788,078 legacy and 0 V4 archives**
+**783,323 legacy and 951 V4 archives**
 
 Indexed integers: 788,078,000,000
 

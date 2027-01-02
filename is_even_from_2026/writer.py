@@ -26,7 +26,7 @@ def write_module(task, *, v4=False):
     return publish_archive(start, width, directory, _write_source, v4 or width == v4_step)
 
 
-def publish_archive(start, width, directory, emit, v4):
+def publish_archive(start, width, directory, emit, v4, *, compressed=None):
     """Stage, verify all expected entries, then expose the complete file."""
     directory.mkdir(parents=True, exist_ok=True)
     name = f"{start}.zip"
@@ -37,11 +37,15 @@ def publish_archive(start, width, directory, emit, v4):
     try:
         with tmp, zipfile.ZipFile(tmp, "w", zipfile.ZIP_LZMA) as outer:
             with outer.open(name, "w") as stream:
-                with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as inner:
-                    inner.comment = V4 if v4 else V2
-                    for first in range(start, start + width, BLOCK):
-                        with inner.open(f"{first}.py", "w") as source:
-                            emit(source, first, min(BLOCK, start + width - first))
+                if compressed is not None:
+                    for part in compressed:
+                        stream.write(part)
+                else:
+                    with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as inner:
+                        inner.comment = V4 if v4 else V2
+                        for first in range(start, start + width, BLOCK):
+                            with inner.open(f"{first}.py", "w") as source:
+                                emit(source, first, min(BLOCK, start + width - first))
         audit(Path(tmp.name), width, start=start)
         os.replace(tmp.name, directory / name)
     finally:
