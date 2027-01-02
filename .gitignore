@@ -211,3 +211,5 @@ temp_extracted/
 .inventory.sqlite*
 *.part
 .parity.lock
+
+/.parity/

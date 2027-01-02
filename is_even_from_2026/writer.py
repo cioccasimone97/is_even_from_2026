@@ -5,7 +5,8 @@ import zipfile
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from pathlib import Path
 
-from .archive import HEADER, audit, V2, BLOCK
+from .archive import HEADER, audit, V2, V4, BLOCK
+from .config_generator import v4_step
 
 
 def _write_source(source, start, width):
@@ -22,6 +23,11 @@ def _write_source(source, start, width):
 def write_module(task):
     """Stream both compression layers and publish only a completed archive."""
     start, width, directory = task
+    return publish_archive(start, width, directory, _write_source, width == v4_step)
+
+
+def publish_archive(start, width, directory, emit, v4):
+    """Stage, verify all expected entries, then expose the complete file."""
     directory.mkdir(parents=True, exist_ok=True)
     name = f"{start}.zip"
     target = directory / name
@@ -32,10 +38,10 @@ def write_module(task):
         with tmp, zipfile.ZipFile(tmp, "w", zipfile.ZIP_LZMA) as outer:
             with outer.open(name, "w") as stream:
                 with zipfile.ZipFile(stream, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as inner:
-                    inner.comment = V2  # Preserve the segmented layout marker for existing readers.
+                    inner.comment = V4 if v4 else V2
                     for first in range(start, start + width, BLOCK):
                         with inner.open(f"{first}.py", "w") as source:
-                            _write_source(source, first, min(BLOCK, start + width - first))
+                            emit(source, first, min(BLOCK, start + width - first))
         audit(Path(tmp.name), width, start=start)
         os.replace(tmp.name, directory / name)
     finally:

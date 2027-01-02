@@ -2,29 +2,32 @@
 import argparse
 import logging
 from concurrent.futures import ProcessPoolExecutor
-from functools import partial
+from itertools import islice
 import json
 import os
 import tempfile
 from pathlib import Path
 
-from is_even_from_2026.archive import audit
-from is_even_from_2026.inventory import Inventory, check_checkout
+from is_even_from_2026.catalog import Catalog, verify
+from is_even_from_2026.inventory import check_checkout
 from is_even_from_2026.layout import MANIFEST, locations, compact
 
 README = Path(__file__).with_name("README.md")
 
 
 def report(inventory, offset, checked):
-    total = len(inventory.folders)
-    first, _, _ = next(inventory.missing(1))
-    return "\n\n".join([
-        f"**{total:,} archives** · {total * inventory.layout.width:,} indexed nonnegative integers",
-        f"First missing integer: {first:,} · Missing blocks below maximum: {inventory.holes:,}",
-        f"Alternate locations: {len(inventory.alternate_locations()):,} · "
-        f"Duplicate paths: {inventory.duplicates:,}",
-        f"Last audit: {checked:,} existing archives passed (inventory offset {offset:,}).",
-    ])
+    first, _, _ = next(inventory.tasks(1))
+    v3, v4 = inventory.old, inventory.new
+    lines = [
+        f"**{len(v3.folders):,} legacy and {len(v4.folders):,} V4 archives**",
+        f"Indexed integers: {inventory.units * v3.layout.width:,}",
+        f"First missing integer: {first:,} · Missing million-number blocks: {inventory.holes:,}",
+        f"Alternate locations: {len(v3.alternate_locations()):,} · "
+        f"Duplicate paths: {v3.duplicates + v4.duplicates:,}",
+    ]
+    if checked:
+        lines.append(f"Sample: {checked:,} archives passed (offset {offset:,}).")
+    return "\n\n".join(lines)
 
 
 def replace_text(path, text):
@@ -40,7 +43,7 @@ def replace_text(path, text):
 def refresh(inventory, summary):
     before, rest = README.read_text(encoding="utf-8").split("<!-- stats -->")
     _, after = rest.split("<!-- /stats -->")
-    manifest = json.dumps(compact(inventory.alternate_locations()), separators=(",", ":"))
+    manifest = json.dumps(compact(inventory.old.alternate_locations()), separators=(",", ":"))
     replace_text(MANIFEST, manifest + "\n")
     locations.cache_clear()
     replace_text(README, before + "<!-- stats -->\n" + summary + "\n<!-- /stats -->" + after)
@@ -63,28 +66,32 @@ def main():
     if args.workers < 1:
         parser.error("Expected positive workers")
     check_checkout()
-    inventory = Inventory.scan()
-    if not 0 <= args.offset < len(inventory.folders) or args.limit <= 0:
-        parser.error("Choose an existing offset and positive limit in a full checkout")
+    inventory = Catalog.scan(indexed=False)
+    inventory.validate()
+    if args.offset < 0 or args.limit <= 0:
+        parser.error("Choose a nonnegative offset and positive limit")
     if args.check_all:
-        failures = 0
-        for path, error in inventory.invalid():
-            print(f"{path}: {error}")
-            failures += 1
-        print(f"Checked {len(inventory.folders)} archives, {failures} invalid")
+        failures = checked = 0
+        for item in inventory.archives():
+            checked += 1
+            try:
+                verify(item)
+            except Exception as exc:
+                print(f"{item[0]}: {exc}")
+                failures += 1
+        print(f"Checked {checked} archives, {failures} invalid")
         if failures:
             raise SystemExit(1)
         return
-    sample = sorted(inventory.folders)[args.offset:args.offset + args.limit]
-    verify = partial(audit, width=inventory.layout.width)
-    paths = map(inventory.path, sample)
+    sample = list(islice(inventory.archives(), args.offset, args.offset + args.limit))
+    if not sample:
+        parser.error("No archives at this offset")
     if args.workers == 1:
-        for path in paths:
-            verify(path)
+        for item in sample:
+            verify(item)
     else:
         with ProcessPoolExecutor(max_workers=args.workers) as pool:
-            for _ in pool.map(verify, paths, chunksize=4):
-                pass
+            list(pool.map(verify, sample, chunksize=4))
     summary = report(inventory, args.offset, len(sample))
     logging.info(json.dumps({"event": "audited", "count": len(sample), "offset": args.offset}))
     print(summary)

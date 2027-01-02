@@ -1,12 +1,12 @@
-"""Read the legacy ZIP inside a ZIP without importing Python code."""
+"""Read the nested ZIP inside a ZIP without importing Python code."""
 import io
 from .errors import ArchiveError, MissingEntryError
 import zipfile
 from contextlib import contextmanager
 
-MAX_INNER = 16 * 1024 * 1024
+MAX_INNER = 32 * 1024 * 1024
 MAX_OUTER = MAX_INNER + 65536
-MAX_SOURCE = 128 * 1024 * 1024
+MAX_SOURCE = 320 * 1024 * 1024
 HEADER = b"def is_even(number: int) -> bool:\n"
 
 
@@ -26,28 +26,30 @@ def inner_zip(stream, start):
     with zipfile.ZipFile(stream) as outer:
         data = outer.read(_member(outer, f"{start}.zip", MAX_INNER))
     with zipfile.ZipFile(io.BytesIO(data)) as inner:
-        if inner.comment == V2:
+        if inner.comment in SEGMENTED:
             entries = inner.infolist()
-            if not 1 <= len(entries) <= 100 or sum(e.file_size for e in entries) > MAX_SOURCE:
-                raise ArchiveError("Invalid V2 archive size")
+            if not 1 <= len(entries) <= (500 if inner.comment == V4 else 100) or sum(e.file_size for e in entries) > MAX_SOURCE:
+                raise ArchiveError("Invalid segmented archive size")
             for i, entry in enumerate(entries):
                 if entry.filename != f"{start + i * BLOCK}.py":
-                    raise ArchiveError("Invalid V2 member order")
+                    raise ArchiveError("Invalid segmented member order")
         else:
             _member(inner, f"{start}.py", MAX_SOURCE)
         yield inner
 
 
 V2 = b"parity-v2"
+V4 = b"parity-v4"
+SEGMENTED = (V2, V4)
 BLOCK = 10_000
 
 
 def member_start(inner, start, n):
-    if inner.comment != V2:
+    if inner.comment not in SEGMENTED:
         return start
     index = (n - start) // BLOCK
     if not 0 <= index < len(inner.infolist()):
-        raise MissingEntryError(f"Missing V2 block for {n}")
+        raise MissingEntryError(f"Missing segmented block for {n}")
     return start + index * BLOCK
 
 
@@ -104,7 +106,7 @@ def audit(path, width, *, start=None):
     if start is None:
         start = int(path.stem)
     with path.open("rb") as stream, inner_zip(stream, start) as inner:
-        stride = BLOCK if inner.comment == V2 else width
+        stride = BLOCK if inner.comment in SEGMENTED else width
         if len(inner.infolist()) != (width + stride - 1) // stride:
             raise ArchiveError("Incomplete block list")
         for first in range(start, start + width, stride):

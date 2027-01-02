@@ -1,4 +1,4 @@
-"""Generate V3 archives manually from a full checkout."""
+"""Generate V4 archives or explicitly migrate existing groups."""
 import argparse
 import logging
 import json
@@ -7,6 +7,9 @@ from is_even_from_2026.locking import exclusive
 import os
 import subprocess
 
+from is_even_from_2026.session import plan, verify_next
+from is_even_from_2026.catalog import Catalog
+from is_even_from_2026.migration import migrate
 from is_even_from_2026.config_generator import files_to_generate
 from is_even_from_2026.inventory import Inventory, check_checkout
 from is_even_from_2026.layout import DEFAULT, Layout
@@ -22,7 +25,8 @@ def missing_modules(base, count, width, per_folder):
 
 def publish(starts):
     """Limit both staging and commit to the files produced by this invocation."""
-    paths = [DEFAULT.canonical(n // DEFAULT.width).relative_to(ROOT) for n in starts]
+    paths = [(n if hasattr(n, "relative_to") else DEFAULT.canonical(n // DEFAULT.width))
+             .relative_to(ROOT) for n in starts]
     options = ["--pathspec-from-file=-", "--pathspec-file-nul"]
     for offset in range(0, len(paths), COMMIT_BATCH_SIZE):
         batch = paths[offset:offset + COMMIT_BATCH_SIZE]
@@ -42,31 +46,42 @@ def generate_progressive_modules(do_commit=False, *, count=files_to_generate,
     if count < 0:
         raise ValueError("Count must be nonnegative")
     with nullcontext() if dry_run else exclusive(ROOT):
-        inventory = Inventory.scan(indexed=indexed and not dry_run)
-        if gaps_only:
-            count = min(count, inventory.holes)
-        tasks = inventory.missing(count)
+        catalog = Catalog.scan(indexed=not dry_run)
+        catalog.validate(realign=True)
+        state = ROOT / ".parity"
+        checkpoint = state / f"generation-{count}-{int(gaps_only)}.json"
+        tasks = plan(catalog, count, gaps_only, checkpoint, dry_run)
         if dry_run:
+            for _, _, src, dest in catalog.moves():
+                print(f"Move {src} -> {dest}")
             for start, _, folder in tasks:
                 print(folder / f"{start}.zip")
             return
-        if not count:
+        if not tasks:
+            checkpoint.unlink(missing_ok=True)
             print("No archives to generate.")
             return
-
-
-        if workers is None:
-            workers = default_workers()
-        results = generate(tasks, workers)
+        catalog.align()
+        verify_next(catalog, state)
+        paths = {start: folder / f"{start}.zip" for start, _, folder in tasks}
+        results = generate(tasks, default_workers() if workers is None else workers)
         try:
             from tqdm import tqdm
         except ImportError:
             starts = list(results)
         else:
-            starts = list(tqdm(results, total=count, unit="archive"))
-        logging.info(json.dumps({"event": "generated", "count": len(starts), "workers": workers}))
+            starts = list(tqdm(results, total=len(tasks), unit="archive"))
+        logging.info(json.dumps({"event": "generated", "count": len(starts)}))
+        update_metadata()
+        checkpoint.unlink(missing_ok=True)
         if do_commit:
-            publish(starts)
+            publish([paths[n] for n in starts])
+
+
+def update_metadata():
+    from maintenance import refresh, report
+    catalog = Catalog.scan()
+    refresh(catalog, report(catalog, 0, 0))
 
 
 def default_workers():
@@ -84,21 +99,42 @@ def default_workers():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--indexed", action="store_true")
-    parser.add_argument("--count", type=int, default=files_to_generate)
-    parser.add_argument("--workers", type=int)
+    parser.add_argument("--indexed", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--count", type=int, help="Limit output groups or generated files")
+    parser.add_argument("--migrate", action="store_true",
+                        help="Merge complete V3 groups with worker threads and back up originals")
+    parser.add_argument("--workers", "--threads", type=int, help="Threads for migration, processes for generation")
     parser.add_argument("--gaps-only", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--commit", action="store_true", help="Commit and push generated files")
     parser.add_argument("--clean-parts", action="store_true")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
+    if args.workers is not None and args.workers < 1:
+        parser.error("--workers must be positive")
+    if args.count is not None and args.count < 0:
+        parser.error("--count must be nonnegative")
+    if args.migrate:
+        if args.commit or args.gaps_only or args.clean_parts:
+            parser.error("--migrate cannot publish, fill gaps or clean temporary files")
+        check_checkout()
+        with nullcontext() if args.dry_run else exclusive(ROOT):
+            catalog = Catalog.scan(indexed=not args.dry_run)
+            try:
+                migrate(catalog, ROOT / ".parity" / "v3-backup",
+                        args.workers or default_workers(), args.count, args.dry_run)
+            finally:
+                if not args.dry_run and args.count != 0:
+                    update_metadata()
+        return
+    if args.count is None:
+        args.count = files_to_generate
     if args.verbose:
         logging.basicConfig(level=logging.INFO, format="%(message)s")
     if args.clean_parts:
         check_checkout()
         with nullcontext() if args.dry_run else exclusive(ROOT):
-            for part in DEFAULT.root.glob("*/parity-*.part"):
+            for part in DEFAULT.root.rglob("parity-*.part"):
                 print(part)
                 if not args.dry_run:
                     part.unlink()
@@ -108,4 +144,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        print("Interrupted. Rerun the same command to continue.")
+        raise SystemExit(130)

@@ -7,6 +7,7 @@ import json
 import sqlite3
 from contextlib import closing
 import subprocess
+import time
 from dataclasses import dataclass, field
 
 from .layout import DEFAULT, Layout
@@ -24,27 +25,37 @@ def check_checkout():
 
 
 def _indices(directory, layout, db):
-    stamp = f"{layout.width}:{directory.stat().st_mtime_ns}"
+    if directory.is_symlink():
+        raise ValueError(f"Unexpected linked folder: {directory}")
+    with os.scandir(directory) as entries:
+        names = []
+        for entry in entries:
+            if not entry.name.endswith(".zip"):
+                continue
+            if entry.is_symlink():
+                raise ValueError(f"Unexpected linked archive: {entry.path}")
+            if entry.is_file() and entry.stat().st_size:
+                names.append(entry.name)
+    # Directory timestamps alone miss files truncated in place.
+    stamp = f"{layout.width}:{directory.stat().st_mtime_ns}:{len(names)}"
     if db is not None:
         row = db.execute("SELECT blocks FROM folders WHERE name=? AND stamp=?",
                          (directory.name, stamp)).fetchone()
         if row:
-            return json.loads(row[0])
+            cached = json.loads(row[0])
+            if len(cached) == len(names) and all(
+                    f"{index * layout.width}.zip" == name for index, name in zip(cached, names)):
+                return cached
     blocks = []
-    with os.scandir(directory) as entries:
-        for entry in entries:
-            if not entry.name.endswith(".zip") or not entry.is_file():
-                continue
-            stem = entry.name[:-4]
-            if not stem.isdecimal():
-                raise ValueError(f"Invalid archive name: {entry.path}")
-            index, remainder = divmod(int(stem), layout.width)
-            if remainder or str(int(stem)) != stem:
-                raise ValueError(f"Misaligned archive: {entry.path}")
-            if not entry.stat().st_size:
-                continue
-            blocks.append(index)
-    if db is not None and stamp == f"{layout.width}:{directory.stat().st_mtime_ns}":
+    for name in names:
+        stem = name[:-4]
+        if not stem.isdecimal():
+            raise ValueError(f"Invalid archive name: {directory / name}")
+        index, remainder = divmod(int(stem), layout.width)
+        if remainder or str(int(stem)) != stem:
+            raise ValueError(f"Misaligned archive: {directory / name}")
+        blocks.append(index)
+    if db is not None:
         db.execute("INSERT OR REPLACE INTO folders VALUES (?,?,?)",
                    (directory.name, stamp, json.dumps(blocks)))
     return blocks
@@ -60,10 +71,21 @@ class Inventory:
     def scan(cls, layout=DEFAULT, *, indexed=False):
         if not indexed or not layout.root.exists():
             return cls._scan(layout, None)
-        with closing(sqlite3.connect(str(layout.root / ".inventory.sqlite"))) as db, db:
-            db.execute("CREATE TABLE IF NOT EXISTS folders "
-                       "(name TEXT PRIMARY KEY, stamp TEXT, blocks TEXT)")
-            return cls._scan(layout, db)
+        index = layout.root / ".inventory.sqlite"
+
+        def read():
+            with closing(sqlite3.connect(str(index))) as db, db:
+                db.execute("CREATE TABLE IF NOT EXISTS folders "
+                           "(name TEXT PRIMARY KEY, stamp TEXT, blocks TEXT)")
+                return cls._scan(layout, db)
+
+        try:
+            return read()
+        except sqlite3.OperationalError:
+            raise
+        except (sqlite3.DatabaseError, json.JSONDecodeError):
+            index.rename(index.with_suffix(f".sqlite.invalid-{time.time_ns()}"))
+            return read()
 
     @classmethod
     def _scan(cls, layout, db):

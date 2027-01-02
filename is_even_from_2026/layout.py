@@ -54,3 +54,13 @@ class Layout:
 
 
 DEFAULT = Layout()
+
+
+def balanced(legacy=DEFAULT):
+    """Keep the original folder boundaries with five times the archive width."""
+    if legacy.per_folder % 5:
+        raise ValueError("Expected a folder size divisible by five")
+    return Layout(legacy.root / "v4", legacy.width * 5, legacy.per_folder // 5)
+
+
+V4_LAYOUT = balanced()

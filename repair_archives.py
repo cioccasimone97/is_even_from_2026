@@ -6,7 +6,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from is_even_from_2026.archive import audit
-from is_even_from_2026.layout import DEFAULT
+from is_even_from_2026.layout import DEFAULT, V4_LAYOUT
 from is_even_from_2026.locking import exclusive
 from is_even_from_2026.writer import write_module
 
@@ -22,11 +22,15 @@ def main():
             if start < 0 or start % DEFAULT.width:
                 parser.error(f"Invalid archive start: {start}")
             matches = list(DEFAULT.root.glob(f"*/{start}.zip"))
+            modern = V4_LAYOUT.canonical(start // V4_LAYOUT.width)
+            if start % V4_LAYOUT.width == 0 and modern.exists():
+                matches.append(modern)
             if len(matches) != 1:
                 parser.error(f"Expected one archive for {start}, found {len(matches)}")
             path = matches[0]
+            width = V4_LAYOUT.width if path == modern else DEFAULT.width
             try:
-                audit(path, DEFAULT.width)
+                audit(path, width)
             except Exception as exc:
                 print(f"{path.name}: audit failed ({type(exc).__name__}: {exc})")
             else:
@@ -35,9 +39,9 @@ def main():
             if not args.apply:
                 continue
             with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
-                write_module((start, DEFAULT.width, Path(tmp)))
+                write_module((start, width, Path(tmp)))
                 replacement = Path(tmp) / path.name
-                audit(replacement, DEFAULT.width)
+                audit(replacement, width)
                 os.replace(replacement, path)
             print(f"Repaired {path.name}")
 

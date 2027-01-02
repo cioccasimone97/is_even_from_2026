@@ -1,6 +1,6 @@
 # is_even_from_2026 🚀
 
-One question. Two ZIP files. Up to a million `if` statements.
+One question. Two ZIP files. Up to five million `if` statements.
 
 `is_even_from_2026` is a Python experiment in taking a perfectly good one-liner and giving it a storage problem. For everyday code, use `number % 2 == 0`. For the scenic route, read on.
 
@@ -26,7 +26,7 @@ print(is_even(-13, fetch=True))  # False
 print(is_even(2, fetch=True))    # True
 ```
 
-**Offline by default.** Call `is_even(42)` when the required ZIP is already present. With `fetch=True`, a missing ZIP is requested from GitHub and cached in memory. Transient errors get up to three attempts. The request reveals the million-number range to GitHub.
+**Offline by default.** Call `is_even(42)` when the required ZIP is already present. With `fetch=True`, a missing ZIP is requested from GitHub and cached in memory. Transient errors get up to three attempts. The request reveals the requested archive range to GitHub.
 
 Distribution builds exclude the archive collection. For an editable installation from the repository root, run `python -m pip install -e .`. Use `python -m pip install -e ".[progress]"` for an optional progress bar.
 
@@ -43,16 +43,29 @@ clear_cache()
 
 Batch queries group numbers by archive and preserve order. The shared LRU defaults to 32 MiB of payloads and 4,096 entries. Python metadata and temporary decompression buffers are extra. Use `configure_cache(0)` to disable caching. Local keys include file metadata. Remote keys rotate every five minutes. Call `clear_cache()` to force a fresh lookup.
 
-## How a lookup works
+## V4 storage and lookup
 
-Take `is_even(-1_234_567)` in a full checkout.
+A V4 file covers 5,000,000 integers. Each numbered folder holds 10,000 V4 files,
+so folder boundaries stay at 50 billion integers. The LZMA outer ZIP wraps a
+DEFLATE ZIP containing 500 Python text segments of 10,000 conditions each.
+The inner ZIP comment is `parity-v4`. Generated code is never executed.
 
-1. The reader takes the absolute value and selects the block starting at `1_000_000`.
-2. It looks for `is_even_from_2026/number_modules/0/1000000.zip`. If the standard path is missing, it checks [locations.json](is_even_from_2026/locations.json) for a historical folder.
-3. It opens the inner `1000000.zip`. For V3 it reads `1230000.py` as text. Older single-module archives use `1000000.py`. No generated Python is imported or executed.
-4. It scans until it finds `if number == 1234567: return False` and returns `False`.
+For `is_even(-1_234_567)`, the reader checks `number_modules/v4/0/0.zip` first,
+then the V3 path `number_modules/0/1000000.zip` and historical folder map.
+It reads `1230000.py` for segmented files. Single-module ZIPs remain readable.
+With fetching enabled, a remote legacy 404 triggers a V4 request.
 
-Each block covers 1,000,000 integers. Each standard folder holds up to 50,000 blocks. V3 limits the scan to 10,000 entries per lookup.
+```python
+from is_even_from_2026 import ParityEngine
+
+engine = ParityEngine(fetch=True, workers=4, cache_dir=".parity/downloads")
+print(engine.is_odd(-13))
+print(engine.is_even_many([2, 13, 2]))
+```
+
+Each engine owns an independent memory cache. Optional downloads persist for
+five minutes of reuse. Use a dedicated cache directory outside number_modules.
+Expired files are replaced on demand. Clearing the RAM cache leaves disk files intact.
 
 ### API and errors
 
@@ -73,26 +86,61 @@ A missing block leaves the answer unknown. The reader raises an exception instea
 ## Archive inventory
 
 <!-- stats -->
-**536,078 archives** · 536,078,000,000 indexed nonnegative integers
+**788,078 legacy and 0 V4 archives**
 
-First missing integer: 536,078,000,000 · Missing blocks below maximum: 0
+Indexed integers: 788,078,000,000
+
+First missing integer: 788,078,000,000 · Missing million-number blocks: 0
 
 Alternate locations: 546 · Duplicate paths: 0
-
-Last audit: 8 existing archives passed (inventory offset 0).
 <!-- /stats -->
-
-The inventory counts distinct block starts. Gaps mean the indexed total does not describe a continuous range. The audit checks every line in the indicated sample. These figures change when a maintainer runs `--refresh` and commits the results.
 
 ## Manual maintenance
 
-**Use a full checkout for this section.** Generation and inventory scan the files on disk. A partial copy can make existing archives look missing. All maintenance is manual.
+Use a full checkout. Generation and migration refresh this inventory and
+`locations.json`. Read-only previews skip the SQLite index and all writes.
 
-### V3 archive format
+### Manual V4 migration
 
-Generation and repair always write V3. Run `python generator.py --count 1`
-for one new block. V3 uses LZMA on the outer ZIP and DEFLATE on inner
-modules of up to 10,000 entries. Python needs LZMA support. Older archives remain readable.
+```bash
+python generator.py --migrate --threads 4 --count 2 --dry-run
+python generator.py --migrate --threads 4 --count 2
+python generator.py --migrate --threads 4
+```
+
+Only `--migrate` starts conversion. Each thread handles one aligned group of five
+segmented legacy ZIPs, preserving the original conditions. The writer audits every
+line before atomically publishing the new ZIP in `number_modules/v4/<folder>/`.
+The original files then move to `.parity/v3-backup/<original-folder>/` outside
+the package. Keep enough free space for the entire new collection alongside
+the backups. Backups are ignored by Git and remain until you manage them yourself.
+Git will show removed legacy paths and new V4 files. Migration never commits or pushes.
+
+Use Ctrl+C to stop scheduling work. Active threads may finish their groups.
+Rerun the same command to skip completed groups and finish interrupted backups.
+`--count` limits groups per invocation. Conflicts, malformed sources and existing
+backup destinations stop the run. Review the error before restarting. Avoid
+other file operations or Git switches while a writer holds the checkout lock.
+
+An incomplete group remains readable in its original format. In this snapshot,
+157,615 full groups are eligible and three legacy files remain at the end.
+Normal generation fills missing one-million blocks inside partial groups first.
+The next manual migration can combine the completed group. Fresh groups use V4.
+See [benchmark results](BENCHMARKS_V4.md) for the trade-offs.
+
+### Generation
+
+```bash
+python generator.py
+python generator.py --count 10 --workers 4
+```
+
+Generation checks both layouts, realigns misplaced legacy files and audits one
+existing archive per run on a rotating basis. A failed data check triggers
+verified replacement with the damaged original retained in `.parity/damaged/`.
+Each newly written ZIP receives a full audit. Repeat an interrupted generation
+with the same count and gap mode to resume its original range. The default
+batch is 400 files. Migration uses threads and generation uses processes.
 
 ### Preview and repair gaps
 
@@ -115,7 +163,7 @@ To fill the earliest gap or extend coverage by one block if there are no gaps, r
 | --- | --- |
 | `--dry-run` | Print planned paths without writing, committing or pushing |
 | `--gaps-only` | Stop at the highest existing block |
-| `--count N` | Generate at most N archives. The default of 2,000 can produce two billion entries |
+| `--count N` | Generate at most N archives. The default of 400 can produce two billion entries |
 | `--workers N` | Set the worker count. The default caps workers at eight and may reduce the count based on available CPUs and memory |
 | `--commit` | Stage and commit only the generated paths, then run `git push` |
 
@@ -178,7 +226,7 @@ Run these examples from the checkout. Maintenance commands require the project c
 python -m is_even_from_2026 check -13 2 42 --fetch
 python -m is_even_from_2026 stats
 python -m is_even_from_2026 repair --dry-run
-python -m is_even_from_2026 generate --clean-parts --dry-run
+python generator.py --clean-parts --dry-run
 python -m is_even_from_2026 audit --limit 16 --workers 2
 python -m is_even_from_2026 benchmark 0 999999 --repeat 20 --memory
 python -m is_even_from_2026 benchmark 0 999999 --repeat 20 --cold
@@ -189,14 +237,18 @@ python benchmark_v3.py
 - Repeated queries are warmed up unless `--cold` clears the application cache. OS caching is unaffected. Memory reporting covers traced Python allocations in the parent process only.
 - Generation benchmarks create temporary archives and time verification too. Choose a width above 10,000 to exercise multiple V3 members.
 - Generation locks the checkout and audits new archives before publishing them. `--clean-parts` removes abandoned `parity-*.part` files only. Add `--verbose` to generation or sample audits for JSON log events.
-- `generate --indexed` uses a local SQLite index keyed by directory timestamps. Omit the option after editing files in place. A dry run always scans the disk. Remove the ignored `.inventory.sqlite` in the archive root while idle to rebuild it on the next indexed run.
+- SQLite indexing is automatic. The inventory compares the live nonempty file names with the index. Dry runs use only the filesystem.
 - `audit --check-all` reads every indexed ZIP and reports damaged files without rewriting them. This can take a very long time across hundreds of billions of entries. Use a small sample first. An ordinary inventory counts nonempty files without validating their contents.
 
 ## Project map
 
 | File | Responsibility |
 | --- | --- |
-| [`__init__.py`](is_even_from_2026/__init__.py) | Public API and optional remote requests |
+| [`__init__.py`](is_even_from_2026/__init__.py) | Public API |
+| [engine.py](is_even_from_2026/engine.py) | Mixed reads, downloads and batch queries |
+| [catalog.py](is_even_from_2026/catalog.py) | Combined coverage, placement and planning |
+| [migration.py](is_even_from_2026/migration.py) | Threaded migration and backup recovery |
+| [session.py](is_even_from_2026/session.py) | Generation checkpoints and rotating audits |
 | [layout.py](is_even_from_2026/layout.py) | Block boundaries and historical paths |
 | [archive.py](is_even_from_2026/archive.py) | Nested ZIP reading and full-block validation |
 | [inventory.py](is_even_from_2026/inventory.py) | Gap detection and duplicate counting |

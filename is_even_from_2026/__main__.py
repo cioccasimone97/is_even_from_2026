@@ -4,12 +4,13 @@ import sys
 from pathlib import Path
 
 from . import is_even_many
-from .inventory import Inventory, check_checkout
+from .catalog import Catalog
+from .inventory import check_checkout
 
 
 def main():
     parser = argparse.ArgumentParser(prog="python -m is_even_from_2026")
-    parser.add_argument("command", choices=["check", "stats", "repair", "generate", "audit", "benchmark"])
+    parser.add_argument("command", choices=["check", "stats", "repair", "audit", "benchmark"])
     parser.add_argument("args", nargs=argparse.REMAINDER)
     opts = parser.parse_args()
     if opts.command == "check":
@@ -27,9 +28,8 @@ def main():
         if opts.args:
             parser.error("stats takes no arguments")
         check_checkout()
-        inventory = Inventory.scan()
-        print(f"Archives: {len(inventory.folders)}, gaps: {inventory.holes}, "
-              f"duplicates: {inventory.duplicates}")
+        from maintenance import report
+        print(report(Catalog.scan(indexed=False), 0, 0))
         return
     sys.argv[1:] = opts.args
     if opts.command == "benchmark":
